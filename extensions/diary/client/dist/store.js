@@ -1,5 +1,9 @@
 import { createDiaryClient } from "./api.js";
-import { sortDiaryNotesNewestFirst } from "./model.js";
+import { createPreviewDiaryNotes, sortDiaryNotesNewestFirst } from "./model.js";
+/** Storage key used for offline preview Diary books. */
+export const DIARY_PREVIEW_STORAGE_KEY = "opensecond.diary.preview.v1";
+/** Storage key used for live offline-first Diary books. */
+export const DIARY_LIVE_STORAGE_KEY = "opensecond.diary.live.v1";
 const INITIAL_SNAPSHOT = Object.freeze({
     notes: Object.freeze([]),
     loaded: false,
@@ -7,6 +11,64 @@ const INITIAL_SNAPSHOT = Object.freeze({
     error: null,
 });
 const FALLBACK_ERROR_MESSAGE = "Failed to load Diary notes";
+function keyForMode(isPreview) {
+    return isPreview ? DIARY_PREVIEW_STORAGE_KEY : DIARY_LIVE_STORAGE_KEY;
+}
+function isPlainRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function sanitizeBook(raw, isPreview) {
+    const defaultNotes = () => (isPreview ? createPreviewDiaryNotes() : []);
+    if (!isPlainRecord(raw)) {
+        return { notes: defaultNotes(), outbox: {}, refused: {}, draft: "" };
+    }
+    const notes = Array.isArray(raw.notes) ? raw.notes : defaultNotes();
+    const outbox = isPlainRecord(raw.outbox) ? { ...raw.outbox } : {};
+    const refused = isPlainRecord(raw.refused) ? { ...raw.refused } : {};
+    const draft = typeof raw.draft === "string" ? raw.draft : "";
+    return { notes: [...notes], outbox, refused, draft };
+}
+/** Creates a zero-global [`DiaryBook`] persistence wrapper backed by injected [`HostStorage`]. */
+export function createDiaryBookStorage(storage) {
+    return {
+        load(isPreview = false) {
+            try {
+                const stored = storage.get(keyForMode(isPreview));
+                if (stored === undefined) {
+                    return { notes: isPreview ? createPreviewDiaryNotes() : [], outbox: {}, refused: {}, draft: "" };
+                }
+                const parsed = typeof stored === "string" ? JSON.parse(stored) : stored;
+                return sanitizeBook(parsed, isPreview);
+            }
+            catch {
+                return { notes: isPreview ? createPreviewDiaryNotes() : [], outbox: {}, refused: {}, draft: "" };
+            }
+        },
+        save(book, isPreview = false) {
+            try {
+                storage.set(keyForMode(isPreview), {
+                    notes: book.notes,
+                    outbox: book.outbox,
+                    refused: book.refused,
+                    draft: book.draft,
+                });
+            }
+            catch {
+                // Ignore storage quota or serialization errors.
+            }
+        },
+        clear(isPreview = false) {
+            storage.remove(keyForMode(isPreview));
+        },
+    };
+}
+/** Returns `true` when an error represents an older server without the Diary endpoints (HTTP 404/405/501). */
+export function isOlderDiaryServerError(error) {
+    if (!isPlainRecord(error))
+        return false;
+    const status = error.status;
+    return status === 404 || status === 405 || status === 501;
+}
 /** Creates a deduplicating, generation-guarded store for Diary notes. */
 export function createDiaryNotesStore(getHttp) {
     let snapshot = INITIAL_SNAPSHOT;

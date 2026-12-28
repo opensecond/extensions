@@ -123,3 +123,16 @@ export function formatCloudVmSummary(vms) {
         parts.push(`${stopped} stopped`);
     return parts.join(" · ");
 }
+/** Fallback WebRTC SDP offer emitted when a desktop browser has no `RTCPeerConnection`. */
+export const CLOUD_VM_FALLBACK_OFFER_SDP = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=opensecond-viewer\r\nt=0 0\r\n";
+/** Fallback WebRTC SDP offer emitted by mobile clients during Selkies signaling. */
+export const MOBILE_FALLBACK_OFFER_SDP = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=opensecond-mobile\r\nt=0 0\r\n";
+/** Builds a signed Selkies WebRTC SDP offer signaling envelope for a viewer session. */
+export function buildSelkiesOfferSignal(viewerId, viewerToken, seq, sdp = MOBILE_FALLBACK_OFFER_SDP) {
+    return {
+        viewerId,
+        viewerToken,
+        seq,
+        message: { type: "offer", sdp },
+    };
+}

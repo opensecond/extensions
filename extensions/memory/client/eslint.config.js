@@ -4,8 +4,71 @@ import prettierConfig from "eslint-config-prettier/flat";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-const RESTRICTED_MESSAGE =
-  "Code in packages/ext-memory must stay pure, zero-I/O, and framework-neutral (only @opensecond/client-kernel and @opensecond/api-types).";
+const NODE_BUILTINS = [
+  "fs",
+  "path",
+  "net",
+  "tls",
+  "http",
+  "https",
+  "crypto",
+  "stream",
+  "zlib",
+  "buffer",
+  "child_process",
+  "os",
+  "url",
+  "util",
+  "events",
+  "worker_threads",
+  "dns",
+  "dgram",
+  "timers",
+  "process",
+];
+
+const CORE_RESTRICTED_MESSAGE =
+  "Core code in ext-memory must stay pure, zero-I/O, and framework-neutral (only @opensecond/client-kernel and @opensecond/api-types).";
+
+const DESKTOP_RESTRICTED_MESSAGE =
+  "Desktop views in ext-memory may only import react, @opensecond/{api-types,client-kernel,design-tokens}, and local modules.";
+
+const SHARED_UI_FORBIDDEN_PATHS = [
+  ...NODE_BUILTINS,
+  "react-dom",
+  "react-native",
+  "expo",
+  "electron",
+  "@opensecond/client-sync",
+  "@opensecond/client-sync-node",
+  "@opensecond/client-live",
+  "@opensecond/client-api",
+];
+
+const SHARED_UI_FORBIDDEN_PATTERNS = [
+  "node:*",
+  "react-dom*",
+  "react-dom/*",
+  "react-native*",
+  "react-native/*",
+  "expo*",
+  "expo/*",
+  "electron*",
+  "electron/*",
+  "apps/*",
+  "**/apps/**",
+  "@opensecond/client-sync*",
+  "@opensecond/client-sync/*",
+  "@opensecond/client-sync-node/*",
+  "@opensecond/client-live*",
+  "@opensecond/client-live/*",
+  "@opensecond/client-api*",
+  "@opensecond/client-api/*",
+  "@opensecond/ext-*",
+  "@opensecond/ext-*/*",
+  "*.css",
+  "**/*.css",
+];
 
 export default defineConfig([
   { ignores: ["node_modules/**", "dist/**"] },
@@ -22,66 +85,20 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/**/*.ts"],
-    ignores: ["src/**/*.test.ts"],
+    files: ["src/*.ts"],
+    ignores: ["src/*.test.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
         {
-          paths: [
-            "fs",
-            "path",
-            "net",
-            "tls",
-            "http",
-            "https",
-            "crypto",
-            "stream",
-            "zlib",
-            "buffer",
-            "child_process",
-            "os",
-            "url",
-            "util",
-            "events",
-            "worker_threads",
-            "dns",
-            "dgram",
-            "timers",
-            "process",
-            "react",
-            "react-dom",
-            "react-native",
-            "expo",
-            "electron",
-            "@opensecond/client-sync",
-            "@opensecond/client-sync-node",
-            "@opensecond/client-live",
-            "@opensecond/client-api",
-          ].map((name) => ({
+          paths: [...SHARED_UI_FORBIDDEN_PATHS, "react"].map((name) => ({
             name,
-            message: RESTRICTED_MESSAGE,
+            message: CORE_RESTRICTED_MESSAGE,
           })),
           patterns: [
             {
-              group: [
-                "node:*",
-                "react/*",
-                "react-dom/*",
-                "react-native/*",
-                "expo/*",
-                "expo-*",
-                "electron/*",
-                "apps/*",
-                "**/apps/**",
-                "@opensecond/client-sync/*",
-                "@opensecond/client-sync-node/*",
-                "@opensecond/client-live/*",
-                "@opensecond/client-api/*",
-                "@opensecond/ext-*",
-                "@opensecond/ext-*/*",
-              ],
-              message: RESTRICTED_MESSAGE,
+              group: [...SHARED_UI_FORBIDDEN_PATTERNS, "react*", "react/*"],
+              message: CORE_RESTRICTED_MESSAGE,
             },
           ],
         },
@@ -90,27 +107,52 @@ export default defineConfig([
         "error",
         {
           name: "Buffer",
-          message: "Use Uint8Array instead of Buffer for React Native Hermes and browser compatibility.",
+          message: "Use Uint8Array instead of Buffer for Hermes and browser compatibility.",
         },
         {
           name: "window",
-          message: "DOM globals are forbidden in packages/ext-memory.",
+          message: "DOM globals are forbidden in ext-memory core.",
         },
         {
           name: "document",
-          message: "DOM globals are forbidden in packages/ext-memory.",
+          message: "DOM globals are forbidden in ext-memory core.",
         },
         {
           name: "localStorage",
-          message: "Use injected HostStorage instead of localStorage in packages/ext-memory.",
+          message: "Use injected HostStorage instead of localStorage in ext-memory core.",
         },
         {
           name: "sessionStorage",
-          message: "Use injected HostStorage instead of sessionStorage in packages/ext-memory.",
+          message: "Use injected HostStorage instead of sessionStorage in ext-memory core.",
         },
         {
           name: "navigator",
-          message: "DOM globals are forbidden in packages/ext-memory.",
+          message: "DOM globals are forbidden in ext-memory core.",
+        },
+        {
+          name: "HTMLElement",
+          message: "DOM globals are forbidden in ext-memory core.",
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/desktop/**/*.{ts,tsx}"],
+    ignores: ["src/desktop/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: SHARED_UI_FORBIDDEN_PATHS.map((name) => ({
+            name,
+            message: DESKTOP_RESTRICTED_MESSAGE,
+          })),
+          patterns: [
+            {
+              group: SHARED_UI_FORBIDDEN_PATTERNS,
+              message: DESKTOP_RESTRICTED_MESSAGE,
+            },
+          ],
         },
       ],
     },

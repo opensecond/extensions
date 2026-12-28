@@ -1,0 +1,119 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EXTENSIONS_ROOT = path.join(REPO_ROOT, "extensions");
+
+const IMPORT_RE =
+  /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+const DOM_GLOBAL_RE =
+  /(?<![.\w$])(?:window|document|HTMLElement|HTMLCanvasElement|CanvasRenderingContext2D|ImageData|OffscreenCanvas|DOMParser|localStorage|sessionStorage|navigator)\b/g;
+
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+function extractImports(source) {
+  const specs = [];
+  for (const match of stripComments(source).matchAll(IMPORT_RE)) {
+    const spec = match[1] ?? match[2];
+    if (spec) specs.push(spec);
+  }
+  return specs;
+}
+
+function walkJsFiles(dir, recursive) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const info = statSync(full);
+    if (info.isDirectory()) {
+      if (recursive) out.push(...walkJsFiles(full, true));
+    } else if (name.endsWith(".js")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function isAllowedCoreImport(spec) {
+  if (spec.startsWith("./") || spec.startsWith("../")) return true;
+  return (
+    spec === "@opensecond/api-types" ||
+    spec.startsWith("@opensecond/api-types/") ||
+    spec === "@opensecond/client-kernel" ||
+    spec.startsWith("@opensecond/client-kernel/")
+  );
+}
+
+function isAllowedUiImport(spec) {
+  if (spec.startsWith("./") || spec.startsWith("../")) return true;
+  if (spec.endsWith(".css")) return false;
+  return (
+    spec === "react" ||
+    spec === "react/jsx-runtime" ||
+    spec === "react/jsx-dev-runtime" ||
+    spec === "@opensecond/api-types" ||
+    spec.startsWith("@opensecond/api-types/") ||
+    spec === "@opensecond/client-kernel" ||
+    spec.startsWith("@opensecond/client-kernel/") ||
+    spec === "@opensecond/design-tokens" ||
+    spec.startsWith("@opensecond/design-tokens/")
+  );
+}
+
+const violations = [];
+const extNames = readdirSync(EXTENSIONS_ROOT).filter((name) => statSync(path.join(EXTENSIONS_ROOT, name)).isDirectory());
+
+for (const name of extNames) {
+  const distDir = path.join(EXTENSIONS_ROOT, name, "client", "dist");
+  if (!existsSync(distDir)) {
+    violations.push(`extensions/${name}/client/dist is missing`);
+    continue;
+  }
+
+  for (const file of walkJsFiles(distDir, false)) {
+    const rel = path.relative(REPO_ROOT, file);
+    const content = readFileSync(file, "utf8");
+    for (const spec of extractImports(content)) {
+      if (!isAllowedCoreImport(spec)) {
+        violations.push(`[core] ${rel} -> forbidden import "${spec}"`);
+      }
+    }
+    for (const match of stripComments(content).matchAll(DOM_GLOBAL_RE)) {
+      violations.push(`[core] ${rel} -> forbidden DOM global "${match[0]}"`);
+    }
+  }
+
+  for (const file of walkJsFiles(path.join(distDir, "desktop"), true)) {
+    const rel = path.relative(REPO_ROOT, file);
+    const content = readFileSync(file, "utf8");
+    for (const spec of extractImports(content)) {
+      if (!isAllowedUiImport(spec)) {
+        violations.push(`[desktop] ${rel} -> forbidden import "${spec}"`);
+      }
+    }
+  }
+
+  for (const file of walkJsFiles(path.join(distDir, "mobile"), true)) {
+    const rel = path.relative(REPO_ROOT, file);
+    const content = readFileSync(file, "utf8");
+    for (const spec of extractImports(content)) {
+      if (!isAllowedUiImport(spec)) {
+        violations.push(`[mobile] ${rel} -> forbidden import "${spec}"`);
+      }
+    }
+    for (const match of stripComments(content).matchAll(DOM_GLOBAL_RE)) {
+      violations.push(`[mobile] ${rel} -> forbidden DOM global "${match[0]}"`);
+    }
+  }
+}
+
+if (violations.length > 0) {
+  console.error("[check-boundaries] FAILED:\n" + violations.join("\n"));
+  process.exit(1);
+}
+
+console.log(`[check-boundaries] OK: ${extNames.length} extensions passed core/desktop/mobile boundary checks`);

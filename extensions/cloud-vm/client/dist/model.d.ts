@@ -1,4 +1,4 @@
-import type { CloudVmSnapshot, CloudVmState, ScreenControlState } from "@opensecond/api-types";
+import type { CloudVmSnapshot, CloudVmState, ScreenControlState, ScreenSignalRequest, SignedViewerTokenDto } from "@opensecond/api-types";
 /** Semantic display tone for Cloud VM and screen control badges. */
 export type CloudVmStatusTone = "done" | "warning" | "muted" | "danger";
 /** Label and semantic tone pair for displaying Cloud VM or screen control state. */
@@ -31,3 +31,9 @@ export declare function summarizeCloudVmCounts(vms: readonly Pick<CloudVmSnapsho
 };
 /** Formats a compact one-line summary of Cloud VM states. */
 export declare function formatCloudVmSummary(vms: readonly Pick<CloudVmSnapshot, "state">[]): string;
+/** Fallback WebRTC SDP offer emitted when a desktop browser has no `RTCPeerConnection`. */
+export declare const CLOUD_VM_FALLBACK_OFFER_SDP = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=opensecond-viewer\r\nt=0 0\r\n";
+/** Fallback WebRTC SDP offer emitted by mobile clients during Selkies signaling. */
+export declare const MOBILE_FALLBACK_OFFER_SDP = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=opensecond-mobile\r\nt=0 0\r\n";
+/** Builds a signed Selkies WebRTC SDP offer signaling envelope for a viewer session. */
+export declare function buildSelkiesOfferSignal(viewerId: string, viewerToken: SignedViewerTokenDto, seq: number, sdp?: string): ScreenSignalRequest;

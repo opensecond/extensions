@@ -192,14 +192,20 @@ importers:
         specifier: ^9.39.5
         version: 9.39.5
       '@opensecond/api-types':
-        specifier: github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/api-types
-        version: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types
+        specifier: github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/api-types
+        version: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/api-types
       '@opensecond/client-kernel':
-        specifier: github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/client-kernel
-        version: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel
+        specifier: github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/client-kernel
+        version: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/client-kernel
+      '@opensecond/design-tokens':
+        specifier: github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/design-tokens
+        version: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/design-tokens
       '@types/node':
         specifier: ~22.18.13
         version: 22.18.13
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.4
       eslint:
         specifier: ^9.39.5
         version: 9.39.5(supports-color@7.2.0)
@@ -209,6 +215,9 @@ importers:
       prettier:
         specifier: ^3.10.1
         version: 3.10.3
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -807,13 +816,18 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types':
-    resolution: {gitHosted: true, integrity: sha512-2iN/2eaeQuSCteBkLxiCk5d4SiUnp6jpeA0L9GAUuVTJQS3OxoDL48NIhD4iGyl9Uv70G1xVE0aU2mK3RQllSA==, path: packages/api-types, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763}
+  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/api-types':
+    resolution: {gitHosted: true, integrity: sha512-kDK7GzdvnweR/D1aGwUJ/yrBr/kXn4cLqy4VcdPKYBndYBv2rVG1z2J9sERmiWPAMnisSFeUVScdpPLC26SRWg==, path: packages/api-types, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45}
     version: 0.1.0
     engines: {node: ^22.18.0}
 
-  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel':
-    resolution: {gitHosted: true, integrity: sha512-2iN/2eaeQuSCteBkLxiCk5d4SiUnp6jpeA0L9GAUuVTJQS3OxoDL48NIhD4iGyl9Uv70G1xVE0aU2mK3RQllSA==, path: packages/client-kernel, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763}
+  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/client-kernel':
+    resolution: {gitHosted: true, integrity: sha512-kDK7GzdvnweR/D1aGwUJ/yrBr/kXn4cLqy4VcdPKYBndYBv2rVG1z2J9sERmiWPAMnisSFeUVScdpPLC26SRWg==, path: packages/client-kernel, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+
+  '@opensecond/design-tokens@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/design-tokens':
+    resolution: {gitHosted: true, integrity: sha512-kDK7GzdvnweR/D1aGwUJ/yrBr/kXn4cLqy4VcdPKYBndYBv2rVG1z2J9sERmiWPAMnisSFeUVScdpPLC26SRWg==, path: packages/design-tokens, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45}
     version: 0.1.0
     engines: {node: ^22.18.0}
 
@@ -974,6 +988,9 @@ packages:
 
   '@types/node@22.18.13':
     resolution: {integrity: sha512-Bo45YKIjnmFtv6I1TuC8AaHBbqXtIo+Om5fE4QiU1Tj8QR/qt+8O3BAtOimG5IFmwaWiPmB3Mv3jtYzBA4Us2A==}
+
+  '@types/react@19.3.4':
+    resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
   '@typescript-eslint/eslint-plugin@8.77.0':
     resolution: {integrity: sha512-qmuBlHsAtV301V38eoukXa5A61kTrAk3RCl0CDdoHryCo3z0Sq0+o8KqtYoLFSX5BtSYprI8BabtDa9CYXjyLA==}
@@ -1141,6 +1158,9 @@ packages:
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
+
+  csstype@3.2.4:
+    resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1415,6 +1435,10 @@ packages:
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
+
+  react@19.3.1:
+    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
+    engines: {node: '>=0.10.0'}
 
   resolve-from@4.0.0:
     resolution: {integrity: sha512-pb/MYmXstAkysRFx8piNI1tGFNQIFA3vkE3Gq4EuA1dF6gHp/+vgZqsCGJapvy8N3Q+4o7FwvquPJcnZ7RYy4g==}
@@ -1755,9 +1779,11 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types': {}
+  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/api-types': {}
 
-  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel': {}
+  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/client-kernel': {}
+
+  '@opensecond/design-tokens@https://codeload.github.com/opensecond/opensecond/tar.gz/002140549f469620e4821ebc0d46575935b10b45#path:packages/design-tokens': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true
@@ -1851,6 +1877,10 @@ snapshots:
   '@types/node@22.18.13':
     dependencies:
       undici-types: 6.21.0
+
+  '@types/react@19.3.4':
+    dependencies:
+      csstype: 3.2.4
 
   '@typescript-eslint/eslint-plugin@8.77.0(@typescript-eslint/parser@8.77.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3))(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)':
     dependencies:
@@ -2059,6 +2089,8 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  csstype@3.2.4: {}
 
   debug@4.4.3(supports-color@7.2.0):
     dependencies:
@@ -2329,6 +2361,8 @@ snapshots:
   prettier@3.10.3: {}
 
   punycode@2.3.1: {}
+
+  react@19.3.1: {}
 
   resolve-from@4.0.0: {}
 

@@ -1,0 +1,47 @@
+import type { CloudVmStatusTone } from "../model.js";
+/** Desktop CSS variable references backed by Morning semantic design tokens. */
+export declare const DESKTOP_TOKENS: {
+    readonly bg: `var(--eh-bg, ${string})`;
+    readonly surfaceRaised: `var(--eh-surface-raised, ${string})`;
+    readonly cardBg: `var(--eh-card-bg, ${string})`;
+    readonly borderSubtle: `var(--eh-border-subtle, ${string})`;
+    readonly border: `var(--eh-border, ${string})`;
+    readonly text: `var(--eh-text, ${string})`;
+    readonly textMuted: `var(--eh-text-muted, ${string})`;
+    readonly textFaint: `var(--eh-text-faint, ${string})`;
+    readonly scrim: `var(--eh-scrim, ${string})`;
+    readonly cta: `var(--eh-cta, ${string})`;
+    readonly ctaFg: `var(--eh-cta-fg, ${string})`;
+    readonly success: `var(--eh-success, ${string})`;
+    readonly successSoft: `var(--eh-success-soft, ${string})`;
+    readonly successText: `var(--eh-success-text, ${string})`;
+    readonly warn: `var(--eh-warn, ${string})`;
+    readonly warnSoft: `var(--eh-warn-soft, ${string})`;
+    readonly warnText: `var(--eh-warn-text, ${string})`;
+    readonly danger: `var(--eh-danger, ${string})`;
+    readonly dangerSoft: `var(--eh-danger-soft, ${string})`;
+    readonly dangerText: `var(--eh-danger-text, ${string})`;
+    readonly radiusSm: "var(--eh-radius-sm, 6px)";
+    readonly radiusMd: "var(--eh-radius-md, 10px)";
+    readonly radiusLg: "var(--eh-radius-lg, 14px)";
+    readonly radiusPill: "9999px";
+    readonly spaceXs: "4px";
+    readonly spaceSm: "8px";
+    readonly spaceMd: "12px";
+    readonly spaceLg: "16px";
+    readonly spaceXl: "24px";
+    readonly fontMicro: `${number}px`;
+    readonly fontCaption: `${number}px`;
+    readonly fontBody: `${number}px`;
+    readonly fontTitle: `${number}px`;
+    readonly lineCaption: `${number}px`;
+    readonly lineBody: `${number}px`;
+    readonly monoFont: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    readonly transitionFast: "120ms cubic-bezier(0.4, 0, 0.2, 1)";
+};
+export declare function badgeColorsForTone(tone: CloudVmStatusTone): {
+    bg: string;
+    fg: string;
+    dot: string;
+    border: string;
+};

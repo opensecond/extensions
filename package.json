@@ -10,17 +10,20 @@
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "check:dist": "node scripts/check-dist.mjs",
-    "check": "pnpm -r --workspace-concurrency=1 run check && pnpm run check:dist"
+    "check": "pnpm -r --workspace-concurrency=1 run check && node scripts/check-boundaries.mjs && pnpm run check:dist"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
     "@eslint/js": "^9.39.5",
-    "@opensecond/api-types": "github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/api-types",
-    "@opensecond/client-kernel": "github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/client-kernel",
+    "@opensecond/api-types": "github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/api-types",
+    "@opensecond/client-kernel": "github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/client-kernel",
+    "@opensecond/design-tokens": "github:opensecond/opensecond#002140549f469620e4821ebc0d46575935b10b45&path:packages/design-tokens",
     "@types/node": "~22.18.13",
+    "@types/react": "^19.0.0",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "prettier": "^3.10.1",
+    "react": "^19.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^3.2.7"
