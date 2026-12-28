@@ -1,0 +1,90 @@
+[workspace]
+resolver = "3"
+members = [
+    "extensions/dark/server",
+    "extensions/focus/server",
+    "extensions/health/server",
+    "extensions/jisr/server",
+    "extensions/ops/server",
+    "extensions/perceive/server",
+    "extensions/wake/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/opensecond/extensions"
+homepage = "https://opensecond.ai"
+authors = ["Calico"]
+publish = false
+
+[workspace.dependencies]
+opensecond-api = { git = "https://github.com/opensecond/opensecond", rev = "9f9af08b85cc1e5d3fbc5fb194cacffd4a0efcad", default-features = false }
+opensecond-core = { git = "https://github.com/opensecond/opensecond", rev = "9f9af08b85cc1e5d3fbc5fb194cacffd4a0efcad", default-features = false }
+opensecond-plugin-sdk = { git = "https://github.com/opensecond/opensecond", rev = "9f9af08b85cc1e5d3fbc5fb194cacffd4a0efcad", default-features = false }
+
+opensecond-focus = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
+opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
+opensecond-wake = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
+opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
+opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
+opensecond-connector-runtime = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
+opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+
+axum = { version = "0.8.9", default-features = false }
+futures-util = { version = "0.3.34", default-features = false }
+garde = { version = "0.23", default-features = false }
+jiff = { version = "1.0.3", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }
+rustls = { version = "0.23.49", default-features = false }
+sea-orm = { version = "2.0.4", default-features = false }
+serde = "1"
+serde_json = "1"
+sha2 = "0.11.1"
+tempfile = "3.27.0"
+thiserror = "2"
+tokio = { version = "1.54.1", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
+tracing = { version = "0.1", default-features = false }
+url = "2.5.9"
+utoipa = { version = "6", default-features = false }
+utoipa-axum = "0.3.0"
+webpki-roots = "1.0.12"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
+let_underscore_must_use = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[workspace.lints.rustdoc]
+unescaped_backticks = "warn"
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
