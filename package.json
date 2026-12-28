@@ -15,8 +15,8 @@
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
     "@eslint/js": "^9.39.5",
-    "@opensecond/api-types": "github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/api-types",
-    "@opensecond/client-kernel": "github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/client-kernel",
+    "@opensecond/api-types": "github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/api-types",
+    "@opensecond/client-kernel": "github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/client-kernel",
     "@types/node": "~22.18.13",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",

@@ -192,11 +192,11 @@ importers:
         specifier: ^9.39.5
         version: 9.39.5
       '@opensecond/api-types':
-        specifier: github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/api-types
-        version: https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/api-types
+        specifier: github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/api-types
+        version: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types
       '@opensecond/client-kernel':
-        specifier: github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/client-kernel
-        version: https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/client-kernel
+        specifier: github:opensecond/opensecond#015f3052f200562dd9d811916adc33414d0fa763&path:packages/client-kernel
+        version: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel
       '@types/node':
         specifier: ~22.18.13
         version: 22.18.13
@@ -807,13 +807,13 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/api-types':
-    resolution: {gitHosted: true, integrity: sha512-3EL9+C02D/gd0y/eTdKGj4QJl62lA96qFHclKr+JmMtaJHHICUGRxfbFCCQ2D6tK0pCXvcw+tubg04RyosygIA==, path: packages/api-types, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe}
+  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types':
+    resolution: {gitHosted: true, integrity: sha512-2iN/2eaeQuSCteBkLxiCk5d4SiUnp6jpeA0L9GAUuVTJQS3OxoDL48NIhD4iGyl9Uv70G1xVE0aU2mK3RQllSA==, path: packages/api-types, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763}
     version: 0.1.0
     engines: {node: ^22.18.0}
 
-  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/client-kernel':
-    resolution: {gitHosted: true, integrity: sha512-3EL9+C02D/gd0y/eTdKGj4QJl62lA96qFHclKr+JmMtaJHHICUGRxfbFCCQ2D6tK0pCXvcw+tubg04RyosygIA==, path: packages/client-kernel, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe}
+  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel':
+    resolution: {gitHosted: true, integrity: sha512-2iN/2eaeQuSCteBkLxiCk5d4SiUnp6jpeA0L9GAUuVTJQS3OxoDL48NIhD4iGyl9Uv70G1xVE0aU2mK3RQllSA==, path: packages/client-kernel, tarball: https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763}
     version: 0.1.0
     engines: {node: ^22.18.0}
 
@@ -1755,9 +1755,9 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/api-types': {}
+  '@opensecond/api-types@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/api-types': {}
 
-  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/1ecd417a514786daa7f6d50440530fdb52561dfe#path:packages/client-kernel': {}
+  '@opensecond/client-kernel@https://codeload.github.com/opensecond/opensecond/tar.gz/015f3052f200562dd9d811916adc33414d0fa763#path:packages/client-kernel': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true
