@@ -3,4 +3,4 @@
 Self-contained, framework-neutral Cloud VM extension: manifest, API client, pure status helpers, VM store, and client-kernel plugin
 
 - `client/` — Framework-neutral client extension package (`dist/*.js` + `dist/*.d.ts`).
-- `server/` — Reserved for optional future server plugin logic.
+- `server/` — Rust microkernel plugin crate (`opensecond-plugin-provisioning`).

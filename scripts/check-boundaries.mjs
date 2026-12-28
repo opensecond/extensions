@@ -66,9 +66,21 @@ function isAllowedUiImport(spec) {
 
 const violations = [];
 const extNames = readdirSync(EXTENSIONS_ROOT).filter((name) => statSync(path.join(EXTENSIONS_ROOT, name)).isDirectory());
+let clientCount = 0;
 
 for (const name of extNames) {
-  const distDir = path.join(EXTENSIONS_ROOT, name, "client", "dist");
+  const clientDir = path.join(EXTENSIONS_ROOT, name, "client");
+  const serverDir = path.join(EXTENSIONS_ROOT, name, "server");
+  const hasClient = existsSync(clientDir);
+  const hasServer = existsSync(serverDir);
+  if (!hasClient && !hasServer) {
+    violations.push(`extensions/${name} must contain client/ and/or server/`);
+    continue;
+  }
+  if (!hasClient) continue;
+  clientCount += 1;
+
+  const distDir = path.join(clientDir, "dist");
   if (!existsSync(distDir)) {
     violations.push(`extensions/${name}/client/dist is missing`);
     continue;
@@ -116,4 +128,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log(`[check-boundaries] OK: ${extNames.length} extensions passed core/desktop/mobile boundary checks`);
+console.log(`[check-boundaries] OK: ${clientCount} client extensions (${extNames.length} total) passed core/desktop/mobile boundary checks`);

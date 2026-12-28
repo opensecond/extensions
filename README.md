@@ -10,7 +10,7 @@ extensions/<name>/
 
 Currently houses:
 - **12 client extensions:** `briefings`, `browser`, `cloud-vm`, `dark`, `diary`, `focus`, `health`, `jisr`, `memory`, `ops`, `perceive`, `wake`.
-- **7 Rust server plugins:** `dark`, `focus`, `health`, `jisr` (`opensecond-plugin-connectors`), `ops`, `perceive`, `wake`.
+- **17 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `jisr` (`opensecond-plugin-connectors`), `ops`, `perceive`, `screen`, `voice`, `wake`.
 
 Each `client/` package commits prebuilt ESM (`dist/*.js`) and TypeScript declarations (`dist/*.d.ts`) so host apps consume extensions with zero install scripts. Each `server/` crate compiles against `opensecond-api`, `opensecond-core`, and `opensecond-plugin-sdk` pinned in `Cargo.toml`.
 
@@ -27,5 +27,5 @@ cargo clippy --workspace --all-targets --all-features --locked
 cargo test --workspace --all-features --locked
 ```
 
-- Rust SDK crates (`opensecond-api`, `opensecond-core`, `opensecond-plugin-sdk`) are pinned to `opensecond/opensecond@9f9af08b`.
+- Rust SDK crates (`opensecond-api`, `opensecond-core`, `opensecond-plugin-sdk`) are pinned to `opensecond/opensecond@5aeb9812`.
 - `pnpm run check:dist` fails if rebuilt `dist/` files differ from git.
