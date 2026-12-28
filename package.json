@@ -1,0 +1,28 @@
+{
+  "name": "opensecond-extensions",
+  "private": true,
+  "description": "Official client and full-stack vertical extensions for OpenSecond",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": "^22.18.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "check:dist": "node scripts/check-dist.mjs",
+    "check": "pnpm -r --workspace-concurrency=1 run check && pnpm run check:dist"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
+    "@eslint/js": "^9.39.5",
+    "@opensecond/api-types": "github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/api-types",
+    "@opensecond/client-kernel": "github:opensecond/opensecond#1ecd417a514786daa7f6d50440530fdb52561dfe&path:packages/client-kernel",
+    "@types/node": "~22.18.13",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.2.7"
+  }
+}
