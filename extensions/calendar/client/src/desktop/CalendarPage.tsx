@@ -1070,7 +1070,11 @@ export function CalendarPage(props: CalendarPageProps) {
               {quickText.trim() && quickPlace && <span style={S.tag}>{quickPlace}</span>}
             </label>
             <button type="submit" style={S.btn(false, false)}>
-              + Add
+              <SvgIcon size={13}>
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </SvgIcon>
+              Add
             </button>
           </form>
 
@@ -1499,7 +1503,11 @@ export function CalendarPage(props: CalendarPageProps) {
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <div style={{ fontSize: TYPOGRAPHY.bodyStrong.fontSize, fontWeight: 600 }}>Reminders &amp; check-ins</div>
                   <button type="button" onClick={() => openAddDialog("reminder")} style={S.btn(false, false)}>
-                    + Reminder
+                    <SvgIcon size={13}>
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </SvgIcon>
+                    Reminder
                   </button>
                 </div>
                 {reminders.length === 0 ? (
