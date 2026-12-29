@@ -58,7 +58,7 @@ import {
   toSend,
   tooLong,
 } from "./index.js";
-import { DiaryPage } from "./desktop/index.js";
+import { DiaryPage, QuickNoteModal, QuickNoteView } from "./desktop/index.js";
 import { DiaryScreen, QuickNoteScreen, confirmDeleteNote } from "./mobile/index.js";
 
 function makeNote(uid: string, text: string, extra: Partial<Note> = {}): Note {
@@ -246,6 +246,8 @@ describe("DiaryBook offline outbox reducer and HostStorage persistence", () => {
     expect(onRemove).toHaveBeenCalledWith("n1");
 
     expect(typeof DiaryPage).toBe("function");
+    expect(typeof QuickNoteModal).toBe("function");
+    expect(typeof QuickNoteView).toBe("function");
     expect(typeof DiaryScreen).toBe("function");
     expect(typeof QuickNoteScreen).toBe("function");
   });

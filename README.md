@@ -9,7 +9,7 @@ extensions/<name>/
 ```
 
 Currently houses:
-- **12 client extensions:** `briefings`, `browser`, `cloud-vm`, `dark`, `diary`, `focus`, `health`, `jisr`, `memory`, `ops`, `perceive`, `wake`.
+- **13 client extensions:** `briefings`, `browser`, `calendar`, `cloud-vm`, `dark`, `diary`, `focus`, `health`, `jisr`, `memory`, `ops`, `perceive`, `wake`.
 - **17 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `jisr` (`opensecond-plugin-connectors`), `ops`, `perceive`, `screen`, `voice`, `wake`.
 
 Each `client/` package commits prebuilt ESM (`dist/*.js`) and TypeScript declarations (`dist/*.d.ts`) so host apps consume extensions with zero install scripts. Each `server/` crate compiles against `opensecond-api`, `opensecond-core`, and `opensecond-plugin-sdk` pinned in `Cargo.toml`.
