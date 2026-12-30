@@ -1,6 +1,6 @@
 import type { ScreenControlState, ScreenSessionSnapshot } from "@opensecond/api-types";
 import type { HostHttpClient } from "@opensecond/client-kernel";
-import { type LiveScreenTransportCallbacks } from "../api.js";
+import type { LiveScreenTransportCallbacks } from "../api.js";
 export type LiveScreenStatus = "idle" | "connecting" | "connected" | "disconnected" | "error";
 export interface LiveScreenSessionState {
     status: LiveScreenStatus;
@@ -16,5 +16,5 @@ export interface LiveScreenSessionState {
     handBack: () => Promise<void>;
     disconnect: () => Promise<void>;
 }
-/** Manages a Selkies WebRTC Live Screen session over `HostHttpClient` or injected transport callbacks. */
+/** Manages a Selkies WebRTC Live Screen session over injected {@link LiveScreenTransportCallbacks}. */
 export declare function useLiveScreenSession(http: HostHttpClient | null, vmId: string | null, active: boolean, callbacks?: LiveScreenTransportCallbacks): LiveScreenSessionState;

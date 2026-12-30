@@ -1,17 +1,8 @@
-import type {
-  CloseScreenSessionResponse,
-  CloudVmSnapshot,
-  CreateScreenSessionResponse,
-  ScreenControlActionResponse,
-  ScreenSessionSnapshot,
-  ScreenSignalResponse,
-  SignedViewerTokenDto,
-} from "@opensecond/api-types";
-import type { HostHttpClient, HostHttpOptions } from "@opensecond/client-kernel";
+import type { CloudVmSnapshot, SignedViewerTokenDto } from "@opensecond/api-types";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudVmCard as DesktopCloudVmCard, LiveScreenModal, useLiveScreenSession } from "./desktop/index.js";
-import { CLOUD_VM_FALLBACK_OFFER_SDP, MOBILE_FALLBACK_OFFER_SDP, buildSelkiesOfferSignal, createScreenSessionClient } from "./index.js";
+import { CLOUD_VM_FALLBACK_OFFER_SDP, MOBILE_FALLBACK_OFFER_SDP, buildSelkiesOfferSignal } from "./index.js";
 import { CloudVmCard as MobileCloudVmCard, LiveScreenScreen, type CloudVmMobileUiKit } from "./mobile/index.js";
 
 const SAMPLE_VM: CloudVmSnapshot = {
@@ -53,46 +44,6 @@ const SAMPLE_TOKEN: SignedViewerTokenDto = {
   },
   mac: "aa".repeat(32),
 };
-
-function makeSession(controlState: ScreenSessionSnapshot["controlState"]): ScreenSessionSnapshot {
-  return {
-    id: "scr/1",
-    vmId: "vm-cloud-01",
-    owner: "owner",
-    sidecarState: "running",
-    displayBind: "127.0.0.1:8080",
-    width: 1440,
-    height: 900,
-    maxFps: 30,
-    enableWebrtc: true,
-    controlState,
-    activeController: controlState === "owner_in_control" ? "owner-mobile" : null,
-    activeViewerCount: 1,
-    maxConcurrentViewers: 4,
-    viewers: [],
-    createdAt: "2026-12-22T12:00:00.000Z",
-    updatedAt: "2026-12-22T12:00:00.000Z",
-  };
-}
-
-function makeMockHttp() {
-  const get = vi.fn<(path: string, options?: HostHttpOptions) => Promise<unknown>>();
-  const post = vi.fn<(path: string, body?: unknown, options?: HostHttpOptions) => Promise<unknown>>();
-  const put = vi.fn<(path: string, body?: unknown, options?: HostHttpOptions) => Promise<unknown>>();
-  const patch = vi.fn<(path: string, body?: unknown, options?: HostHttpOptions) => Promise<unknown>>();
-  const del = vi.fn<(path: string, options?: HostHttpOptions) => Promise<unknown>>();
-  const http: HostHttpClient = {
-    get: <T>(path: string, options?: HostHttpOptions) => (options === undefined ? get(path) : get(path, options)) as Promise<T>,
-    post: <T>(path: string, body?: unknown, options?: HostHttpOptions) =>
-      (options === undefined ? post(path, body) : post(path, body, options)) as Promise<T>,
-    put: <T>(path: string, body?: unknown, options?: HostHttpOptions) =>
-      (options === undefined ? put(path, body) : put(path, body, options)) as Promise<T>,
-    patch: <T>(path: string, body?: unknown, options?: HostHttpOptions) =>
-      (options === undefined ? patch(path, body) : patch(path, body, options)) as Promise<T>,
-    delete: <T>(path: string, options?: HostHttpOptions) => (options === undefined ? del(path) : del(path, options)) as Promise<T>,
-  };
-  return { http, post, del };
-}
 
 type AnyProps = Record<string, unknown>;
 
@@ -152,7 +103,7 @@ function makeMobileUiKit(): CloudVmMobileUiKit {
   };
 }
 
-describe("buildSelkiesOfferSignal & screen session client", () => {
+describe("buildSelkiesOfferSignal", () => {
   it("constructs default mobile and custom desktop Selkies offer envelopes", () => {
     const mobileSig = buildSelkiesOfferSignal("owner-mobile", SAMPLE_TOKEN, 1);
     expect(mobileSig).toEqual({
@@ -164,46 +115,6 @@ describe("buildSelkiesOfferSignal & screen session client", () => {
 
     const desktopSig = buildSelkiesOfferSignal("owner-tab", SAMPLE_TOKEN, 2, CLOUD_VM_FALLBACK_OFFER_SDP);
     expect(desktopSig.message).toEqual({ type: "offer", sdp: CLOUD_VM_FALLBACK_OFFER_SDP });
-  });
-
-  it("calls all five screen session endpoints with URI-encoded session ids", async () => {
-    const created: CreateScreenSessionResponse = {
-      session: makeSession("agent_in_control"),
-      signalingEndpoint: "/api/screen/sessions/scr%2F1/signal",
-      transport: "webrtc_selkies",
-      viewerToken: SAMPLE_TOKEN,
-    };
-    const signaled: ScreenSignalResponse = {
-      accepted: true,
-      seq: 1,
-      tokenRedeemed: true,
-      session: makeSession("agent_in_control"),
-      reply: { type: "answer", sdp: "v=0\r\ns=selkies\r\n" },
-    };
-    const takeover: ScreenControlActionResponse = { session: makeSession("owner_in_control") };
-    const handback: ScreenControlActionResponse = { session: makeSession("agent_in_control") };
-    const closed: CloseScreenSessionResponse = { closed: true, id: "scr/1", session: makeSession("observing") };
-
-    const { http, post, del } = makeMockHttp();
-    post.mockResolvedValueOnce(created).mockResolvedValueOnce(signaled).mockResolvedValueOnce(takeover).mockResolvedValueOnce(handback);
-    del.mockResolvedValueOnce(closed);
-
-    const client = createScreenSessionClient(http);
-    await expect(client.createScreenSession({ vmId: "vm-cloud-01", mode: "interactive", enableWebrtc: true })).resolves.toEqual(created);
-    await expect(client.sendScreenSignal("scr/1", buildSelkiesOfferSignal("owner-mobile", SAMPLE_TOKEN, 1))).resolves.toEqual(signaled);
-    await expect(client.takeoverScreenSession("scr/1", { viewerId: "owner-mobile" })).resolves.toEqual(takeover);
-    await expect(client.handbackScreenSession("scr/1", { viewerId: "owner-mobile" })).resolves.toEqual(handback);
-    await expect(client.closeScreenSession("scr/1")).resolves.toEqual(closed);
-
-    expect(post).toHaveBeenNthCalledWith(1, "/api/screen/sessions", { vmId: "vm-cloud-01", mode: "interactive", enableWebrtc: true });
-    expect(post).toHaveBeenNthCalledWith(
-      2,
-      "/api/screen/sessions/scr%2F1/signal",
-      buildSelkiesOfferSignal("owner-mobile", SAMPLE_TOKEN, 1),
-    );
-    expect(post).toHaveBeenNthCalledWith(3, "/api/screen/sessions/scr%2F1/takeover", { viewerId: "owner-mobile" });
-    expect(post).toHaveBeenNthCalledWith(4, "/api/screen/sessions/scr%2F1/handback", { viewerId: "owner-mobile" });
-    expect(del).toHaveBeenCalledWith("/api/screen/sessions/scr%2F1");
   });
 });
 

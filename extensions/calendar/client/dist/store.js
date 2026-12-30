@@ -7,7 +7,7 @@ const INITIAL_STATE = Object.freeze({
     lastUpdatedAt: null,
 });
 /** Creates a framework-neutral generation-guarded calendar store. */
-export function createCalendarStore(now = Date.now) {
+export function createCalendarStore(now = Date.now, defaultHost) {
     let state = INITIAL_STATE;
     let generation = 0;
     const listeners = new Set();
@@ -25,11 +25,11 @@ export function createCalendarStore(now = Date.now) {
                 listeners.delete(listener);
             };
         },
-        async refresh(http, from, to, signal) {
+        async refresh(http, from, to, signal, host) {
             const gen = generation + 1;
             generation = gen;
             emit({ ...state, loading: true, error: null });
-            const client = createCalendarApiClient(http);
+            const client = createCalendarApiClient(http, host ?? defaultHost);
             try {
                 const [page, scheduled] = await Promise.all([client.getCalendar(from, to, signal), client.listScheduled(signal)]);
                 if (gen !== generation)

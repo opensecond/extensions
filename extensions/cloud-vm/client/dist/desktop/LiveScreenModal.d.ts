@@ -4,6 +4,7 @@ import type { LiveScreenTransportCallbacks } from "../api.js";
 export interface LiveScreenModalProps extends LiveScreenTransportCallbacks {
     open: boolean;
     vm: CloudVmSnapshot | null;
+    /** @deprecated Ignored; pass {@link LiveScreenTransportCallbacks} (e.g. from `@opensecond/ext-screen`). */
     http?: HostHttpClient | null;
     onOpenChange: (open: boolean) => void;
 }
