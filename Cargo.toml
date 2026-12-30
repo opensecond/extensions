@@ -21,6 +21,7 @@ members = [
     "extensions/perceive/server",
     "extensions/routines/server",
     "extensions/screen/server",
+    "extensions/tasks/server",
     "extensions/theme/server",
     "extensions/voice/server",
     "extensions/wake/server",

@@ -9,8 +9,8 @@ extensions/<name>/
 ```
 
 Currently houses:
-- **18 client extensions:** `briefings`, `browser`, `calendar`, `cloud-vm`, `compact`, `connectors`, `dark`, `diary`, `focus`, `health`, `memory`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `theme`, `wake`.
-- **23 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `compact`, `connections`, `connectors` (`opensecond-plugin-connectors`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `messaging`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `theme`, `voice`, `wake`.
+- **19 client extensions:** `briefings`, `browser`, `calendar`, `cloud-vm`, `compact`, `connectors`, `dark`, `diary`, `focus`, `health`, `memory`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `tasks`, `theme`, `wake`.
+- **24 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `compact`, `connections`, `connectors` (`opensecond-plugin-connectors`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `messaging`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `tasks`, `theme`, `voice`, `wake`.
 
 Each `client/` package commits prebuilt ESM (`dist/*.js`) and TypeScript declarations (`dist/*.d.ts`) so host apps consume extensions with zero install scripts. Each `server/` crate compiles against `opensecond-api`, `opensecond-core`, and `opensecond-plugin-sdk` pinned in `Cargo.toml`.
 

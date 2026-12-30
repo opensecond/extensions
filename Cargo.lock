@@ -2364,6 +2364,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-tasks"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "http-body-util",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-theme"
 version = "0.1.0"
 dependencies = [
