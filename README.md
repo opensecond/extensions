@@ -10,7 +10,7 @@ extensions/<name>/
 
 Currently houses:
 - **19 client extensions:** `briefings`, `browser`, `calendar`, `cloud-vm`, `compact`, `connectors`, `dark`, `diary`, `focus`, `health`, `memory`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `tasks`, `theme`, `wake`.
-- **24 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `compact`, `connections`, `connectors` (`opensecond-plugin-connectors`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `messaging`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `tasks`, `theme`, `voice`, `wake`.
+- **26 Rust server plugins:** `beliefs`, `briefings`, `browser` (`opensecond-plugin-hands`), `calendar`, `calls`, `cloud-vm` (`opensecond-plugin-provisioning`), `compact`, `connections`, `connectors` (`opensecond-plugin-connectors`), `dark`, `diary` (`opensecond-plugin-notes`), `family`, `focus`, `health`, `lab`, `memory`, `messaging`, `onboarding`, `ops`, `perceive`, `routines`, `screen`, `tasks`, `theme`, `voice`, `wake`.
 
 Each `client/` package commits prebuilt ESM (`dist/*.js`) and TypeScript declarations (`dist/*.d.ts`) so host apps consume extensions with zero install scripts. Each `server/` crate compiles against `opensecond-api`, `opensecond-core`, and `opensecond-plugin-sdk` pinned in `Cargo.toml`.
 
@@ -27,5 +27,5 @@ cargo clippy --workspace --all-targets --all-features --locked
 cargo test --workspace --all-features --locked
 ```
 
-- Rust SDK crates (`opensecond-api`, `opensecond-core`, `opensecond-plugin-sdk`) are pinned to `opensecond/opensecond@94ed101d`.
+- Rust SDK crates (`opensecond-api`, `opensecond-core`, `opensecond-plugin-sdk`) are pinned to `opensecond/opensecond@0fef6f48`.
 - `pnpm run check:dist` fails if rebuilt `dist/` files differ from git.
