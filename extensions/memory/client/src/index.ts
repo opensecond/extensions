@@ -19,3 +19,11 @@ export {
 } from "./model.js";
 export { createMemorySummaryStore, type MemorySummarySnapshot, type MemorySummaryStore } from "./store.js";
 export { createMemoryExtension, type MemoryExtensionAdapters, type MemoryExtensionSlotRegistration } from "./plugin.js";
+export {
+  MEMORY_VIEW_ACTIONS,
+  buildMemoryDeclarativeView,
+  createMemoryDeclarativeViewProvider,
+  type MemoryDeclarativeViewOptions,
+  type MemoryViewActionId,
+  type MemoryViewState,
+} from "./view.js";
