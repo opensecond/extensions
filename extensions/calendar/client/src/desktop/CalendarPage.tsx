@@ -40,6 +40,8 @@ export interface CalendarPageProps {
   readonly onOpenTask?: (taskId: number) => void;
   readonly onOpenProject?: (projectId: number) => void;
   readonly onOpenConnections?: () => void;
+  readonly listScheduled?: (signal?: AbortSignal) => Promise<{ items: ScheduledItem[] }>;
+  readonly sendPrompt?: (room: number, text: string) => Promise<unknown>;
   readonly pollIntervalMs?: number;
 }
 
@@ -319,6 +321,8 @@ export function CalendarPage(props: CalendarPageProps) {
     onOpenTask,
     onOpenProject,
     onOpenConnections,
+    listScheduled,
+    sendPrompt,
     pollIntervalMs = 60_000,
   } = props;
 
@@ -353,7 +357,16 @@ export function CalendarPage(props: CalendarPageProps) {
   const bodyRef = useRef<HTMLElement | null>(null);
   const rulesRef = useRef<HTMLDivElement | null>(null);
 
-  const api = useMemo(() => (http ? createCalendarApiClient(http) : null), [http]);
+  const api = useMemo(
+    () =>
+      http
+        ? createCalendarApiClient(http, {
+            ...(listScheduled ? { listScheduled } : {}),
+            ...(sendPrompt ? { sendPrompt } : {}),
+          })
+        : null,
+    [http, listScheduled, sendPrompt],
+  );
   const range = useMemo(() => buildCalendarRange(mode, anchor), [mode, anchor]);
   const todayIso = formatIsoDay(demo ? DEMO_CALENDAR_ANCHOR : new Date());
   const showsToday = useMemo(() => {
@@ -515,6 +528,10 @@ export function CalendarPage(props: CalendarPageProps) {
       ui.notify({ title: `Added event "${draft.title}"`, tone: "success" });
       return;
     }
+    if (!sendPrompt) {
+      ui.notify({ title: "Assistant prompt action is not configured", tone: "danger" });
+      return;
+    }
     await api.requestAddEvent(draft);
     ui.notify({ title: "Asked OpenSecond to add the event", tone: "success" });
   };
@@ -548,6 +565,8 @@ export function CalendarPage(props: CalendarPageProps) {
       };
       setReminders((prev) => [createdItem, ...prev]);
       ui.notify({ title: `Added reminder "${title}"`, tone: "success" });
+    } else if (!sendPrompt) {
+      ui.notify({ title: "Assistant prompt action is not configured", tone: "danger" });
     } else {
       await api.requestAddReminder({ title, day: newDay, time: newStartTime, notes: newNotes });
       ui.notify({ title: "Asked OpenSecond to set the reminder", tone: "success" });

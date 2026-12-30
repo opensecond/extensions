@@ -202,7 +202,7 @@ function itemBadgeColors(item) {
  * Day / Week / Month views, overlap indicators, reminders drawer, and event/reminder modals.
  */
 export function CalendarPage(props) {
-    const { http, ui = createNoopHostUi(), preview = false, demo = false, previewPage, previewScheduled = [], onOpenTask, onOpenProject, onOpenConnections, pollIntervalMs = 60_000, } = props;
+    const { http, ui = createNoopHostUi(), preview = false, demo = false, previewPage, previewScheduled = [], onOpenTask, onOpenProject, onOpenConnections, listScheduled, sendPrompt, pollIntervalMs = 60_000, } = props;
     const [mode, setMode] = useState("week");
     const [anchor, setAnchor] = useState(() => (demo ? DEMO_CALENDAR_ANCHOR : new Date()));
     const [page, setPage] = useState(() => (demo ? DEMO_CALENDAR_PAGE : preview ? (previewPage ?? null) : null));
@@ -232,7 +232,12 @@ export function CalendarPage(props) {
     const scrollRef = useRef(null);
     const bodyRef = useRef(null);
     const rulesRef = useRef(null);
-    const api = useMemo(() => (http ? createCalendarApiClient(http) : null), [http]);
+    const api = useMemo(() => http
+        ? createCalendarApiClient(http, {
+            ...(listScheduled ? { listScheduled } : {}),
+            ...(sendPrompt ? { sendPrompt } : {}),
+        })
+        : null, [http, listScheduled, sendPrompt]);
     const range = useMemo(() => buildCalendarRange(mode, anchor), [mode, anchor]);
     const todayIso = formatIsoDay(demo ? DEMO_CALENDAR_ANCHOR : new Date());
     const showsToday = useMemo(() => {
@@ -385,6 +390,10 @@ export function CalendarPage(props) {
             ui.notify({ title: `Added event "${draft.title}"`, tone: "success" });
             return;
         }
+        if (!sendPrompt) {
+            ui.notify({ title: "Assistant prompt action is not configured", tone: "danger" });
+            return;
+        }
         await api.requestAddEvent(draft);
         ui.notify({ title: "Asked OpenSecond to add the event", tone: "success" });
     };
@@ -419,6 +428,9 @@ export function CalendarPage(props) {
             };
             setReminders((prev) => [createdItem, ...prev]);
             ui.notify({ title: `Added reminder "${title}"`, tone: "success" });
+        }
+        else if (!sendPrompt) {
+            ui.notify({ title: "Assistant prompt action is not configured", tone: "danger" });
         }
         else {
             await api.requestAddReminder({ title, day: newDay, time: newStartTime, notes: newNotes });

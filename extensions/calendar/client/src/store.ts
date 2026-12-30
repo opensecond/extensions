@@ -1,6 +1,6 @@
 import type { CalendarPage, ScheduledItem } from "@opensecond/api-types";
 import type { HostHttpClient } from "@opensecond/client-kernel";
-import { createCalendarApiClient } from "./api.js";
+import { createCalendarApiClient, type CalendarHostCallbacks } from "./api.js";
 
 /** Immutable snapshot emitted by [`CalendarStore`]. */
 export interface CalendarStoreState {
@@ -15,7 +15,7 @@ export interface CalendarStoreState {
 export interface CalendarStore {
   getState(): CalendarStoreState;
   subscribe(listener: () => void): () => void;
-  refresh(http: HostHttpClient, from: string, to: string, signal?: AbortSignal): Promise<void>;
+  refresh(http: HostHttpClient, from: string, to: string, signal?: AbortSignal, host?: CalendarHostCallbacks): Promise<void>;
   reset(): void;
 }
 
@@ -28,7 +28,7 @@ const INITIAL_STATE: CalendarStoreState = Object.freeze({
 });
 
 /** Creates a framework-neutral generation-guarded calendar store. */
-export function createCalendarStore(now: () => number = Date.now): CalendarStore {
+export function createCalendarStore(now: () => number = Date.now, defaultHost?: CalendarHostCallbacks): CalendarStore {
   let state: CalendarStoreState = INITIAL_STATE;
   let generation = 0;
   const listeners = new Set<() => void>();
@@ -48,11 +48,11 @@ export function createCalendarStore(now: () => number = Date.now): CalendarStore
         listeners.delete(listener);
       };
     },
-    async refresh(http, from, to, signal) {
+    async refresh(http, from, to, signal, host) {
       const gen = generation + 1;
       generation = gen;
       emit({ ...state, loading: true, error: null });
-      const client = createCalendarApiClient(http);
+      const client = createCalendarApiClient(http, host ?? defaultHost);
       try {
         const [page, scheduled] = await Promise.all([client.getCalendar(from, to, signal), client.listScheduled(signal)]);
         if (gen !== generation) return;

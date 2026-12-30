@@ -11,6 +11,10 @@ export interface CalendarPageProps {
     readonly onOpenTask?: (taskId: number) => void;
     readonly onOpenProject?: (projectId: number) => void;
     readonly onOpenConnections?: () => void;
+    readonly listScheduled?: (signal?: AbortSignal) => Promise<{
+        items: ScheduledItem[];
+    }>;
+    readonly sendPrompt?: (room: number, text: string) => Promise<unknown>;
     readonly pollIntervalMs?: number;
 }
 /**

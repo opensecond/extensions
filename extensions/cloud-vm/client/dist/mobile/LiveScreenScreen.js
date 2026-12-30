@@ -1,49 +1,37 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createScreenSessionClient } from "../api.js";
 import { buildSelkiesOfferSignal, formatScreenControlBadge } from "../model.js";
-function resolveTransport(http, callbacks) {
-    const fallback = http ? createScreenSessionClient(http) : null;
+function resolveTransport(callbacks) {
     return {
         create(request) {
             if (callbacks?.createScreenSession)
                 return callbacks.createScreenSession(request);
-            if (fallback)
-                return fallback.createScreenSession(request);
             return Promise.reject(new Error("Live Screen transport is unavailable"));
         },
         signal(sessionId, request) {
             if (callbacks?.sendScreenSignal)
                 return callbacks.sendScreenSignal(sessionId, request);
-            if (fallback)
-                return fallback.sendScreenSignal(sessionId, request);
             return Promise.reject(new Error("Live Screen signaling transport is unavailable"));
         },
         takeover(sessionId, request) {
             if (callbacks?.takeoverScreenSession)
                 return callbacks.takeoverScreenSession(sessionId, request);
-            if (fallback)
-                return fallback.takeoverScreenSession(sessionId, request);
             return Promise.reject(new Error("Live Screen takeover transport is unavailable"));
         },
         handback(sessionId, request) {
             if (callbacks?.handbackScreenSession)
                 return callbacks.handbackScreenSession(sessionId, request);
-            if (fallback)
-                return fallback.handbackScreenSession(sessionId, request);
             return Promise.reject(new Error("Live Screen handback transport is unavailable"));
         },
         close(sessionId) {
             if (callbacks?.closeScreenSession)
                 return callbacks.closeScreenSession(sessionId);
-            if (fallback)
-                return fallback.closeScreenSession(sessionId);
             return Promise.reject(new Error("Live Screen close transport is unavailable"));
         },
     };
 }
 /** Platform-neutral Mobile Live Screen viewer rendered through injected native UI kit primitives. */
-export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, createScreenSession, sendScreenSignal, takeoverScreenSession, handbackScreenSession, closeScreenSession, onDisconnect, onError, }) {
+export function LiveScreenScreen({ vmId, hostname, navigation, ui, createScreenSession, sendScreenSignal, takeoverScreenSession, handbackScreenSession, closeScreenSession, onDisconnect, onError, }) {
     const { View, Text, Card, Chip, Button, Screen, theme } = ui;
     const { colors, radius, spacing } = theme;
     const [status, setStatus] = useState("connecting");
@@ -70,18 +58,18 @@ export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, 
     };
     const onErrorRef = useRef(onError);
     onErrorRef.current = onError;
-    const hasTransport = Boolean(http || (createScreenSession && sendScreenSignal));
+    const hasTransport = Boolean(createScreenSession && sendScreenSignal);
     const closeActive = useCallback(async () => {
         const sid = sessionIdRef.current;
         sessionIdRef.current = null;
         viewerIdRef.current = null;
         tokenRef.current = null;
         if (sid) {
-            await resolveTransport(http, callbacksRef.current)
+            await resolveTransport(callbacksRef.current)
                 .close(sid)
                 .catch(() => undefined);
         }
-    }, [http]);
+    }, []);
     useEffect(() => {
         if (!hasTransport) {
             setStatus("error");
@@ -90,7 +78,7 @@ export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, 
         }
         let canceled = false;
         const connect = async () => {
-            const api = resolveTransport(http, callbacksRef.current);
+            const api = resolveTransport(callbacksRef.current);
             try {
                 const created = await api.create({ vmId, mode: "interactive", enableWebrtc: true });
                 if (canceled) {
@@ -127,7 +115,7 @@ export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, 
                 onErrorRef.current?.("LiveScreenScreen: cleanup", err);
             });
         };
-    }, [closeActive, hasTransport, http, vmId]);
+    }, [closeActive, hasTransport, vmId]);
     const handleTakeOver = () => {
         const sid = sessionIdRef.current;
         const vid = viewerIdRef.current;
@@ -137,7 +125,7 @@ export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, 
         setError(null);
         const run = async () => {
             try {
-                const res = await resolveTransport(http, callbacksRef.current).takeover(sid, {
+                const res = await resolveTransport(callbacksRef.current).takeover(sid, {
                     viewerId: vid,
                     ...(tokenRef.current ? { viewerToken: tokenRef.current } : {}),
                 });
@@ -164,7 +152,7 @@ export function LiveScreenScreen({ vmId, hostname, http = null, navigation, ui, 
         setError(null);
         const run = async () => {
             try {
-                const res = await resolveTransport(http, callbacksRef.current).handback(sid, { viewerId: vid });
+                const res = await resolveTransport(callbacksRef.current).handback(sid, { viewerId: vid });
                 setSession(res.session);
             }
             catch (err) {

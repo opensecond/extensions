@@ -5,8 +5,6 @@ import {
   CALENDAR_API_PATH,
   CALENDAR_PLUGIN_ID,
   DEMO_CALENDAR_PAGE,
-  SCHEDULED_API_PATH,
-  TALK_API_PATH,
   buildCalendarRange,
   calendarColor,
   createCalendarApiClient,
@@ -93,18 +91,14 @@ describe("calendar model helpers", () => {
 });
 
 describe("calendar API, store, and plugin", () => {
-  it("dispatches canonical API routes and formats talk prompts", async () => {
-    const get = vi
-      .fn()
-      .mockResolvedValueOnce(DEMO_CALENDAR_PAGE)
-      .mockResolvedValueOnce({ items: [] } satisfies ScheduledPage);
+  it("calls only /api/calendar on HTTP and delegates scheduled/prompt actions to injected host callbacks", async () => {
+    const get = vi.fn().mockResolvedValueOnce(DEMO_CALENDAR_PAGE);
     const post = vi.fn().mockResolvedValue({});
     const http: HostHttpClient = { get, post, put: vi.fn(), patch: vi.fn(), delete: vi.fn() };
+    const listScheduled = vi.fn().mockResolvedValue({ items: [] } satisfies ScheduledPage);
+    const sendPrompt = vi.fn().mockResolvedValue({});
 
-    const api = createCalendarApiClient(http);
-    await api.getCalendar("2026-12-21", "2026-12-27");
-    await api.listScheduled();
-    await api.requestAddEvent({
+    const eventDraft = {
       title: "Sync",
       day: "2026-12-22",
       start: "10:00",
@@ -113,30 +107,27 @@ describe("calendar API, store, and plugin", () => {
       calendar: "Work",
       location: "Room A",
       notes: "",
-    });
-    await api.requestAddReminder({ title: "Ping", day: "2026-12-22", time: "09:00", notes: "Check CI" });
+    };
+    const reminderDraft = { title: "Ping", day: "2026-12-22", time: "09:00", notes: "Check CI" };
 
-    expect(get).toHaveBeenNthCalledWith(1, CALENDAR_API_PATH, { query: { from: "2026-12-21", to: "2026-12-27" } });
-    expect(get).toHaveBeenNthCalledWith(2, SCHEDULED_API_PATH, undefined);
-    expect(post).toHaveBeenNthCalledWith(1, TALK_API_PATH, {
-      room: 1,
-      text: formatAddEventPrompt({
-        title: "Sync",
-        day: "2026-12-22",
-        start: "10:00",
-        end: "11:00",
-        allDay: false,
-        calendar: "Work",
-        location: "Room A",
-        notes: "",
-      }),
-      files: [],
-    });
-    expect(post).toHaveBeenNthCalledWith(2, TALK_API_PATH, {
-      room: 1,
-      text: formatAddReminderPrompt({ title: "Ping", day: "2026-12-22", time: "09:00", notes: "Check CI" }),
-      files: [],
-    });
+    const api = createCalendarApiClient(http, { listScheduled, sendPrompt });
+    await api.getCalendar("2026-12-21", "2026-12-27");
+    await api.listScheduled();
+    await api.requestAddEvent(eventDraft);
+    await api.requestAddReminder(reminderDraft);
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith(CALENDAR_API_PATH, { query: { from: "2026-12-21", to: "2026-12-27" } });
+    expect(post).not.toHaveBeenCalled();
+    expect(listScheduled).toHaveBeenCalledTimes(1);
+    expect(sendPrompt).toHaveBeenNthCalledWith(1, 1, formatAddEventPrompt(eventDraft));
+    expect(sendPrompt).toHaveBeenNthCalledWith(2, 1, formatAddReminderPrompt(reminderDraft));
+
+    const bareApi = createCalendarApiClient(http);
+    await expect(bareApi.listScheduled()).resolves.toEqual({ items: [] });
+    await expect(bareApi.requestAddEvent(eventDraft)).rejects.toThrow("Calendar host prompt capability is not configured");
+    await expect(bareApi.requestAddReminder(reminderDraft)).rejects.toThrow("Calendar host prompt capability is not configured");
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("refreshes store state, guards stale responses, and resets on sign_out", async () => {
@@ -148,19 +139,19 @@ describe("calendar API, store, and plugin", () => {
     const get = vi
       .fn()
       .mockImplementationOnce(() => firstPromise)
-      .mockResolvedValueOnce({ items: [] } satisfies ScheduledPage)
-      .mockResolvedValueOnce(DEMO_CALENDAR_PAGE)
-      .mockResolvedValueOnce({ items: [] } satisfies ScheduledPage);
+      .mockResolvedValueOnce(DEMO_CALENDAR_PAGE);
     const http: HostHttpClient = { get, post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() };
+    const listScheduled = vi.fn().mockResolvedValue({ items: [] } satisfies ScheduledPage);
 
-    const p1 = store.refresh(http, "2026-12-01", "2026-12-07");
-    const p2 = store.refresh(http, "2026-12-21", "2026-12-27");
+    const p1 = store.refresh(http, "2026-12-01", "2026-12-07", undefined, { listScheduled });
+    const p2 = store.refresh(http, "2026-12-21", "2026-12-27", undefined, { listScheduled });
     await p2;
     resolveFirst({ ...DEMO_CALENDAR_PAGE, events: [] });
     await p1;
 
     expect(store.getState().page?.from).toBe("2026-12-21");
     expect(store.getState().lastUpdatedAt).toBe(1234);
+    expect(listScheduled).toHaveBeenCalledTimes(2);
 
     const kernel = createClientKernel({ platform: "desktop" });
     const manifest = createCalendarManifest();

@@ -12,7 +12,7 @@ import type {
 } from "@opensecond/api-types";
 import type { HostHttpClient } from "@opensecond/client-kernel";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createScreenSessionClient, type LiveScreenTransportCallbacks } from "../api.js";
+import type { LiveScreenTransportCallbacks } from "../api.js";
 import { CLOUD_VM_FALLBACK_OFFER_SDP, buildSelkiesOfferSignal } from "../model.js";
 
 export type LiveScreenStatus = "idle" | "connecting" | "connected" | "disconnected" | "error";
@@ -32,44 +32,39 @@ export interface LiveScreenSessionState {
   disconnect: () => Promise<void>;
 }
 
-function resolveTransport(http: HostHttpClient | null, callbacks?: LiveScreenTransportCallbacks) {
-  const fallback = http ? createScreenSessionClient(http) : null;
+function resolveTransport(callbacks?: LiveScreenTransportCallbacks) {
   return {
     create(request: CreateScreenSessionRequest): Promise<CreateScreenSessionResponse> {
       if (callbacks?.createScreenSession) return callbacks.createScreenSession(request);
-      if (fallback) return fallback.createScreenSession(request);
       return Promise.reject(new Error("Live Screen transport is unavailable"));
     },
     signal(sessionId: string, request: ScreenSignalRequest): Promise<ScreenSignalResponse> {
       if (callbacks?.sendScreenSignal) return callbacks.sendScreenSignal(sessionId, request);
-      if (fallback) return fallback.sendScreenSignal(sessionId, request);
       return Promise.reject(new Error("Live Screen signaling transport is unavailable"));
     },
     takeover(sessionId: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
       if (callbacks?.takeoverScreenSession) return callbacks.takeoverScreenSession(sessionId, request);
-      if (fallback) return fallback.takeoverScreenSession(sessionId, request);
       return Promise.reject(new Error("Live Screen takeover transport is unavailable"));
     },
     handback(sessionId: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
       if (callbacks?.handbackScreenSession) return callbacks.handbackScreenSession(sessionId, request);
-      if (fallback) return fallback.handbackScreenSession(sessionId, request);
       return Promise.reject(new Error("Live Screen handback transport is unavailable"));
     },
     close(sessionId: string): Promise<CloseScreenSessionResponse> {
       if (callbacks?.closeScreenSession) return callbacks.closeScreenSession(sessionId);
-      if (fallback) return fallback.closeScreenSession(sessionId);
       return Promise.reject(new Error("Live Screen close transport is unavailable"));
     },
   };
 }
 
-/** Manages a Selkies WebRTC Live Screen session over `HostHttpClient` or injected transport callbacks. */
+/** Manages a Selkies WebRTC Live Screen session over injected {@link LiveScreenTransportCallbacks}. */
 export function useLiveScreenSession(
   http: HostHttpClient | null,
   vmId: string | null,
   active: boolean,
   callbacks?: LiveScreenTransportCallbacks,
 ): LiveScreenSessionState {
+  void http;
   const [status, setStatus] = useState<LiveScreenStatus>("idle");
   const [session, setSession] = useState<ScreenSessionSnapshot | null>(null);
   const [transport, setTransport] = useState("webrtc_selkies");
@@ -87,7 +82,7 @@ export function useLiveScreenSession(
   const callbacksRef = useRef<LiveScreenTransportCallbacks | undefined>(callbacks);
   callbacksRef.current = callbacks;
 
-  const hasTransport = Boolean(http || (callbacks?.createScreenSession && callbacks.sendScreenSignal));
+  const hasTransport = Boolean(callbacks?.createScreenSession && callbacks.sendScreenSignal);
 
   const cleanupPeer = useCallback(() => {
     if (peerRef.current) {
@@ -106,12 +101,12 @@ export function useLiveScreenSession(
     cleanupPeer();
     if (sid) {
       try {
-        await resolveTransport(http, callbacksRef.current).close(sid);
+        await resolveTransport(callbacksRef.current).close(sid);
       } catch {
         // Ignore close errors during teardown.
       }
     }
-  }, [cleanupPeer, http]);
+  }, [cleanupPeer]);
 
   useEffect(() => {
     if (!active || !vmId || !hasTransport) {
@@ -130,7 +125,7 @@ export function useLiveScreenSession(
     setAnswerReceived(false);
 
     const start = async () => {
-      const api = resolveTransport(http, callbacksRef.current);
+      const api = resolveTransport(callbacksRef.current);
       try {
         const created = await api.create({
           vmId,
@@ -163,7 +158,7 @@ export function useLiveScreenSession(
             const vid = viewerIdRef.current;
             if (!event.candidate?.candidate || !sid || !vid) return;
             seqRef.current += 1;
-            resolveTransport(http, callbacksRef.current)
+            resolveTransport(callbacksRef.current)
               .signal(sid, {
                 viewerId: vid,
                 seq: seqRef.current,
@@ -203,7 +198,7 @@ export function useLiveScreenSession(
       canceled = true;
       closeActive().catch(() => undefined);
     };
-  }, [active, closeActive, hasTransport, http, vmId]);
+  }, [active, closeActive, hasTransport, vmId]);
 
   const takeOver = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -212,7 +207,7 @@ export function useLiveScreenSession(
     setBusy(true);
     setError(null);
     try {
-      const res = await resolveTransport(http, callbacksRef.current).takeover(sid, {
+      const res = await resolveTransport(callbacksRef.current).takeover(sid, {
         viewerId: vid,
         ...(tokenRef.current ? { viewerToken: tokenRef.current } : {}),
       });
@@ -223,7 +218,7 @@ export function useLiveScreenSession(
     } finally {
       setBusy(false);
     }
-  }, [http]);
+  }, []);
 
   const handBack = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -232,14 +227,14 @@ export function useLiveScreenSession(
     setBusy(true);
     setError(null);
     try {
-      const res = await resolveTransport(http, callbacksRef.current).handback(sid, { viewerId: vid });
+      const res = await resolveTransport(callbacksRef.current).handback(sid, { viewerId: vid });
       setSession(res.session);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not hand back control");
     } finally {
       setBusy(false);
     }
-  }, [http]);
+  }, []);
 
   const disconnect = useCallback(async () => {
     await closeActive();
