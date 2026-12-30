@@ -47,8 +47,9 @@ pub use crate::host::{
 pub use crate::learning_service::LearningService;
 pub use crate::profile_service::ProfileService;
 pub use crate::recall_service::{
-    EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, MAX_PER_PASS, NoEmbedder,
-    RECALL_EVERY, RecallError, RecallParts, RecallService, SLICE_BYTES,
+    EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, HttpRecallReranker, MAX_PER_PASS,
+    NoEmbedder, NoReranker, RECALL_EVERY, RecallError, RecallParts, RecallReranker, RecallService,
+    RerankedText, SLICE_BYTES,
 };
 use crate::service::MemoryService;
 pub use crate::tools::RecallSource;

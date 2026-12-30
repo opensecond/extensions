@@ -19,6 +19,11 @@ use opensecond_core::memory::recall::{
 use opensecond_core::task::TaskId;
 use opensecond_core::transcripts::{Role, may_say, place, said};
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
+pub use opensecond_memory::pipeline::RerankedText;
+use opensecond_memory::pipeline::{
+    HttpReranker, RerankConfig, classify_query_intent, decompose_query,
+    extract_bridge_entities_from_passage, extract_focused_passage,
+};
 use opensecond_plugin_sdk::{EpisodeHit, EpisodeQuery, EpisodeSearch, RecallIndexStats};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
@@ -30,7 +35,7 @@ use crate::profile::chat_message_id;
 use crate::recall::{
     admit_docs, build_chat_doc, build_fact_doc, build_note_doc, build_task_doc,
     build_task_line_doc, build_voice_doc, classify_forget_words, filter_saying_docs,
-    fuse_and_dedup, rank_and_dedup,
+    rank_and_dedup,
 };
 use crate::service::MemoryService;
 
@@ -55,6 +60,85 @@ pub const MAX_PER_PASS: u64 = 64 << 20;
 const EMBED_BATCH: u64 = 32;
 const ANSWER_LIMIT: usize = 64 << 20;
 const WORD_CANDIDATES: u64 = 200;
+const RERANK_SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_BRIDGE_ENTITIES: usize = 2;
+const BRIDGE_WINDOW_CHARS: usize = 320;
+const FOCUSED_SEARCH_THRESHOLD: usize = 2_400;
+const FOCUSED_EPISODE_THRESHOLD: usize = 1_600;
+
+/// Optional Stage-2 neural cross-encoder reranker (backed by `opensecond-memory`'s
+/// [`HttpReranker`]) applied after Stage-1 hybrid FTS5 + embedding retrieval.
+pub trait RecallReranker: fmt::Debug + Send + Sync {
+    /// Reranks `(title, body, stage1_score)` candidates for `query`, returning
+    /// `(ranked_candidates, abstained_by_cross_encoder)`.
+    fn rerank<'a>(
+        &'a self,
+        query: &'a str,
+        candidates: &'a [(String, String, f64)],
+    ) -> BoxFuture<'a, Result<(Vec<RerankedText>, bool), String>>;
+
+    /// Human-readable reranker identifier for diagnostics.
+    fn name(&self) -> String {
+        "none".to_owned()
+    }
+}
+
+/// Disabled reranker: recall uses Stage-1 FTS5 + embeddings only.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoReranker;
+
+impl RecallReranker for NoReranker {
+    fn rerank<'a>(
+        &'a self,
+        _query: &'a str,
+        _candidates: &'a [(String, String, f64)],
+    ) -> BoxFuture<'a, Result<(Vec<RerankedText>, bool), String>> {
+        Box::pin(async { Err("no reranker configured".to_owned()) })
+    }
+}
+
+/// OpenAI/Jina-compatible HTTP `/v1/rerank` cross-encoder reranker powered directly by
+/// [`opensecond_memory::pipeline::HttpReranker`] (512-token long-query budgeting, focused passage
+/// extraction, calibrated logit sigmoid, and confidence-adaptive Stage-1/Stage-2 fusion).
+#[derive(Clone, Debug)]
+pub struct HttpRecallReranker {
+    inner: HttpReranker,
+    label: String,
+}
+
+impl HttpRecallReranker {
+    /// Constructs a new [`HttpRecallReranker`] targeting `url` (`POST <url>/v1/rerank`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if the underlying HTTP client fails to initialize.
+    pub fn new(url: &str, model: Option<String>) -> Result<Self, String> {
+        let label = model.clone().unwrap_or_else(|| url.to_owned());
+        let mut cfg = RerankConfig::new(url, model);
+        cfg.max_candidates = 64;
+        let inner = HttpReranker::new(cfg).map_err(|err| err.to_string())?;
+        Ok(Self { inner, label })
+    }
+}
+
+impl RecallReranker for HttpRecallReranker {
+    fn name(&self) -> String {
+        self.label.clone()
+    }
+
+    fn rerank<'a>(
+        &'a self,
+        query: &'a str,
+        candidates: &'a [(String, String, f64)],
+    ) -> BoxFuture<'a, Result<(Vec<RerankedText>, bool), String>> {
+        Box::pin(async move {
+            self.inner
+                .rerank_scored_texts(query, candidates)
+                .await
+                .map_err(|err| err.to_string())
+        })
+    }
+}
 
 /// An outside embedding model: a vector for each text, in order.
 pub trait Embedder: fmt::Debug + Send + Sync {
@@ -264,6 +348,7 @@ struct Inner {
     indexed_stamp: Mutex<Option<String>>,
     memory: OnceLock<MemoryService>,
     clock: OnceLock<Arc<dyn Clock>>,
+    reranker: OnceLock<Arc<dyn RecallReranker>>,
 }
 
 impl RecallService {
@@ -281,6 +366,7 @@ impl RecallService {
                 indexed_stamp: Mutex::new(None),
                 memory: OnceLock::new(),
                 clock: OnceLock::new(),
+                reranker: OnceLock::new(),
             }),
         }
     }
@@ -290,6 +376,20 @@ impl RecallService {
     pub fn with_clock(self, clock: Arc<dyn Clock>) -> Self {
         drop(self.inner.clock.set(clock));
         self
+    }
+
+    /// Attaches an optional Stage-2 neural cross-encoder [`RecallReranker`] (powered by
+    /// `opensecond-memory`) to boost semantic ranking, 2-hop recall, and calibrated abstention.
+    #[must_use]
+    pub fn with_reranker(self, reranker: Arc<dyn RecallReranker>) -> Self {
+        drop(self.inner.reranker.set(reranker));
+        self
+    }
+
+    /// Returns the active reranker name, if a Stage-2 cross-encoder reranker is configured.
+    #[must_use]
+    pub fn reranker_name(&self) -> Option<String> {
+        self.inner.reranker.get().map(|r| r.name())
     }
 
     /// Attaches [`MemoryService`] so searches update plugin telemetry.
@@ -1074,9 +1174,18 @@ impl RecallService {
     /// Hybrid search for `query`, strictly enforcing the mandatory non-optional `scope`
     /// BEFORE FTS5 `LIMIT` and BEFORE vector top-k scoring/ranking.
     ///
+    /// Powered by `opensecond-memory` pipeline stages: bilingual intent classification,
+    /// aggregation multi-query fan-out, Space-isolated 2-hop bridge-entity expansion,
+    /// optional Stage-2 cross-encoder reranking (`HttpRecallReranker`), and focused passage
+    /// centering for long documents.
+    ///
     /// # Errors
     ///
     /// [`RecallError::Storage`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates scoped Stage-1 FTS/vector/fan-out/2-hop expansion and optional Stage-2 cross-encoder reranking"
+    )]
     pub async fn search(
         &self,
         query: &str,
@@ -1090,6 +1199,15 @@ impl RecallService {
         if let Err(error) = self.sync().await {
             tracing::warn!(error = %error, "recall: searching the index as it is");
         }
+        let intent = classify_query_intent(query);
+        let reranker = self.inner.reranker.get();
+        let rerank_cap = if intent.preference_or_persona { 64 } else { 36 };
+        let stage1_limit = if reranker.is_some() {
+            limit.max(rerank_cap)
+        } else {
+            limit
+        };
+
         let mut lists = Vec::new();
         let words = query_words(query);
         if !words.is_empty() {
@@ -1105,11 +1223,43 @@ impl RecallService {
                 self.in_room(kept, &effective)
                     .await?
                     .iter()
-                    .take(EACH)
+                    .take(EACH.max(rerank_cap))
                     .map(|doc| doc.id)
                     .collect(),
             );
         }
+
+        // Aggregation / multi-clause query fan-out (`opensecond-memory::pipeline::decompose_query`).
+        if intent.is_aggregation {
+            let sub_queries = decompose_query(query);
+            if sub_queries.len() >= 2 {
+                for sub_q in sub_queries.iter().take(3) {
+                    let sq_words = query_words(sub_q);
+                    if sq_words.is_empty() {
+                        continue;
+                    }
+                    let found = self
+                        .store()
+                        .search_words(&match_query(&sq_words), WORD_CANDIDATES / 2, scope)
+                        .await?;
+                    let kept = found
+                        .into_iter()
+                        .filter(|doc| effective.keeps(doc))
+                        .collect();
+                    let sub_ids: Vec<i64> = self
+                        .in_room(kept, &effective)
+                        .await?
+                        .iter()
+                        .take(24)
+                        .map(|doc| doc.id)
+                        .collect();
+                    if !sub_ids.is_empty() {
+                        lists.push(sub_ids);
+                    }
+                }
+            }
+        }
+
         let asked = vec![embed_query(query)];
         let query_vector = self
             .inner
@@ -1136,8 +1286,9 @@ impl RecallService {
             .await
             .unwrap_or_default();
             let mut ids = Vec::new();
+            let vector_cap = EACH.max(rerank_cap);
             for chunk in near.chunks(NEAR_CANDIDATES) {
-                if ids.len() >= EACH {
+                if ids.len() >= vector_cap {
                     break;
                 }
                 let chunk: Vec<i64> = chunk.iter().map(|(id, _)| *id).collect();
@@ -1148,7 +1299,7 @@ impl RecallService {
                     .filter(|doc| effective.keeps(doc))
                     .collect();
                 for doc in self.in_room(kept, &effective).await? {
-                    if ids.len() >= EACH {
+                    if ids.len() >= vector_cap {
                         break;
                     }
                     ids.push(doc.id);
@@ -1156,9 +1307,44 @@ impl RecallService {
             }
             lists.push(ids);
         }
-        let ranked = opensecond_core::memory::recall::fuse(&lists);
-        let docs = self.store().docs(&ranked).await?;
-        let hits = fuse_and_dedup(&lists, &docs, limit, self.now());
+
+        let ranked_ids = opensecond_core::memory::recall::fuse(&lists);
+        let mut docs = self.store().docs(&ranked_ids).await?;
+        let mut stage1 = rank_and_dedup(&lists, &docs, stage1_limit, self.now());
+
+        // Space-isolated 2-hop bridge-entity expansion (`opensecond-memory::pipeline::multihop`).
+        let bridge_ids = self
+            .expand_bridge_candidates(query, &stage1, &effective, scope, &mut docs)
+            .await?;
+        if !bridge_ids.is_empty() {
+            lists.push(bridge_ids);
+            stage1 = rank_and_dedup(&lists, &docs, stage1_limit, self.now());
+        }
+
+        // Optional Stage-2 Neural Cross-Encoder Reranking (`opensecond-memory::pipeline::HttpReranker`).
+        let mut hits: Vec<Doc> = if let Some(rr) = reranker
+            && stage1.len() > 1
+        {
+            let (rescored, _abstained) = self
+                .apply_reranker(rr.as_ref(), query, stage1, RERANK_SEARCH_TIMEOUT)
+                .await;
+            rescored
+                .into_iter()
+                .take(limit)
+                .map(|(doc, _)| doc)
+                .collect()
+        } else {
+            stage1.into_iter().take(limit).map(|(doc, _)| doc).collect()
+        };
+
+        // Center oversized hit bodies around the matching needle so long transcripts never hide
+        // the answer past display truncation.
+        for doc in &mut hits {
+            if doc.text.chars().count() > FOCUSED_SEARCH_THRESHOLD {
+                doc.text = extract_focused_passage(query, &doc.text, FOCUSED_SEARCH_THRESHOLD);
+            }
+        }
+
         if let Some(memory) = self.inner.memory.get() {
             memory.record_search_observed();
         }
@@ -1170,20 +1356,117 @@ impl RecallService {
         })
     }
 
+    async fn expand_bridge_candidates(
+        &self,
+        query: &str,
+        seeds: &[(Doc, f64)],
+        effective: &Filter,
+        scope: &ReadableScope,
+        docs: &mut HashMap<i64, Doc>,
+    ) -> Result<Vec<i64>, RecallError> {
+        if seeds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut seen_entities = HashSet::new();
+        let mut entities = Vec::new();
+        for (doc, _) in seeds.iter().take(3) {
+            for entity in
+                extract_bridge_entities_from_passage(query, &doc.text, BRIDGE_WINDOW_CHARS)
+            {
+                if seen_entities.insert(entity.to_lowercase()) {
+                    entities.push(entity);
+                    if entities.len() >= MAX_BRIDGE_ENTITIES {
+                        break;
+                    }
+                }
+            }
+            if entities.len() >= MAX_BRIDGE_ENTITIES {
+                break;
+            }
+        }
+        if entities.is_empty() {
+            return Ok(Vec::new());
+        }
+        let existing_ids: HashSet<i64> = seeds.iter().map(|(d, _)| d.id).collect();
+        let mut added = Vec::new();
+        for entity in entities {
+            let e_words = query_words(&entity);
+            if e_words.is_empty() {
+                continue;
+            }
+            let found = self
+                .store()
+                .search_words(&match_query(&e_words), 24, scope)
+                .await?;
+            let kept: Vec<Doc> = found
+                .into_iter()
+                .filter(|doc| !existing_ids.contains(&doc.id) && effective.keeps(doc))
+                .collect();
+            for doc in self.in_room(kept, effective).await? {
+                let id = doc.id;
+                docs.entry(id).or_insert(doc);
+                if !added.contains(&id) {
+                    added.push(id);
+                }
+                if added.len() >= 12 {
+                    break;
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    async fn apply_reranker(
+        &self,
+        reranker: &dyn RecallReranker,
+        query: &str,
+        stage1: Vec<(Doc, f64)>,
+        timeout: Duration,
+    ) -> (Vec<(Doc, f64)>, bool) {
+        let inputs: Vec<(String, String, f64)> = stage1
+            .iter()
+            .map(|(doc, score)| (doc.title.clone(), doc.text.clone(), *score))
+            .collect();
+        let Ok(Ok((ranked, abstained))) =
+            tokio::time::timeout(timeout, reranker.rerank(query, &inputs)).await
+        else {
+            tracing::debug!(
+                reranker = %reranker.name(),
+                "recall: cross-encoder reranker timed out or failed; falling back to Stage-1"
+            );
+            return (stage1, false);
+        };
+        let mut slots: Vec<Option<Doc>> = stage1.into_iter().map(|(doc, _)| Some(doc)).collect();
+        let mut out = Vec::with_capacity(ranked.len());
+        for item in ranked {
+            if let Some(slot) = slots.get_mut(item.index)
+                && let Some(doc) = slot.take()
+            {
+                out.push((doc, item.score));
+            }
+        }
+        (out, abstained)
+    }
+
     /// Searches past episodes for a turn being prepared, enforcing `query.scope` BEFORE FTS5
     /// `LIMIT` and BEFORE vector top-k scoring/ranking.
+    ///
+    /// When a Stage-2 [`RecallReranker`] is configured, reranks Stage-1 candidates through
+    /// `opensecond-memory`'s calibrated cross-encoder with automatic post-rerank abstention on
+    /// unanswerable/off-topic turns and focused passage centering.
     ///
     /// # Errors
     ///
     /// [`RecallError::Storage`].
     #[expect(
         clippy::too_many_lines,
-        reason = "orchestrates scoped FTS5 search, pre-filtered vector ranking, RRF fusion, and room enrichment"
+        reason = "orchestrates scoped FTS5 search, pre-filtered vector ranking, RRF fusion, optional Stage-2 reranking, and room enrichment"
     )]
     pub async fn search_episodes(
         &self,
         query: &EpisodeQuery,
     ) -> Result<EpisodeSearch, RecallError> {
+        let started = std::time::Instant::now();
         let Some(effective) = query.scope.apply_to_filter(&Filter::default()) else {
             return Ok(EpisodeSearch::default());
         };
@@ -1191,11 +1474,25 @@ impl RecallService {
             (query.sources.is_empty() || query.sources.contains(&doc.source))
                 && effective.keeps(doc)
         };
+        let intent = classify_query_intent(&query.query);
+        let reranker = self.inner.reranker.get();
+        let tight_turn_budget =
+            !query.budget.is_zero() && query.budget <= Duration::from_millis(250);
+        let rerank_cap = match (intent.preference_or_persona, tight_turn_budget) {
+            (false, true) => 16,
+            (true, false) => 48,
+            (true, true) | (false, false) => 24,
+        };
+        let stage1_limit = if reranker.is_some() {
+            query.limit.max(rerank_cap)
+        } else {
+            query.limit
+        };
         let words = query_words(&query.query);
         let vectors = self.snapshot().filter(|vectors| !vectors.is_empty());
         let has_vectors = vectors.is_some();
         let has_model = self.inner.parts.embedder.name() != "unnamed";
-        let word_limit = ((query.limit.max(EACH) * 3) as u64).min(WORD_CANDIDATES);
+        let word_limit = ((stage1_limit.max(EACH) * 3) as u64).min(WORD_CANDIDATES);
         let word_search = async {
             if words.is_empty() {
                 return Ok(Vec::new());
@@ -1233,8 +1530,9 @@ impl RecallService {
         let mut docs: HashMap<i64, Doc> = HashMap::new();
         let mut word_list = Vec::new();
         let candidate_word_docs: Vec<Doc> = found_words?.into_iter().filter(wanted).collect();
+        let list_cap = EACH.max(rerank_cap);
         for doc in self.in_room(candidate_word_docs, &effective).await? {
-            if word_list.len() >= EACH {
+            if word_list.len() >= list_cap {
                 break;
             }
             word_list.push(doc.id);
@@ -1261,7 +1559,7 @@ impl RecallService {
                 )
                 .await?;
             for doc in filtered {
-                if near_list.len() >= EACH {
+                if near_list.len() >= list_cap {
                     break;
                 }
                 let id = doc.id;
@@ -1276,11 +1574,51 @@ impl RecallService {
         } else {
             false
         };
-        let ranked = rank_and_dedup(&lists, &docs, query.limit, self.now());
+
+        let mut ranked = rank_and_dedup(&lists, &docs, stage1_limit, self.now());
+
+        // Optional Stage-2 Neural Cross-Encoder Reranking + Calibrated Post-Rerank Abstention.
+        // Always stay strictly inside `query.budget` (leaving 12 ms for post-processing) so a
+        // slow rerank falls back cleanly to Stage-1 instead of triggering the caller's outer
+        // turn-context timeout and dropping all recalled episodes.
+        if let Some(rr) = reranker
+            && !ranked.is_empty()
+        {
+            let rerank_budget = if query.budget.is_zero() {
+                query.embed_budget.max(Duration::from_millis(250))
+            } else {
+                query
+                    .budget
+                    .saturating_sub(started.elapsed())
+                    .saturating_sub(Duration::from_millis(12))
+            };
+            if rerank_budget >= Duration::from_millis(15) {
+                let (rescored, abstained) = self
+                    .apply_reranker(rr.as_ref(), &query.query, ranked, rerank_budget)
+                    .await;
+                if abstained {
+                    return Ok(EpisodeSearch {
+                        hits: Vec::new(),
+                        meaning,
+                        degraded: !meaning && (has_vectors || has_model),
+                    });
+                }
+                ranked = rescored.into_iter().take(query.limit).collect();
+            } else {
+                ranked.truncate(query.limit);
+            }
+        } else {
+            ranked.truncate(query.limit);
+        }
+
         let mut rooms = self.rooms_of(ranked.iter().map(|(doc, _)| doc)).await?;
         let hits = ranked
             .into_iter()
-            .map(|(doc, score)| {
+            .map(|(mut doc, score)| {
+                if doc.text.chars().count() > FOCUSED_EPISODE_THRESHOLD {
+                    doc.text =
+                        extract_focused_passage(&query.query, &doc.text, FOCUSED_EPISODE_THRESHOLD);
+                }
                 let room = rooms.remove(&doc.id);
                 EpisodeHit {
                     word_hit: found_by_words.contains(&doc.id),
@@ -1487,5 +1825,73 @@ mod tests {
         );
         assert!(vectors_of(&answer, 3).is_err());
         assert!(vectors_of(&json!({ "error": "x" }), 1).is_err());
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "local mock reranker server for unit test"
+    )]
+    async fn http_recall_reranker_reorders_and_abstains_via_v1_rerank() {
+        use axum::{Json, Router, routing::post};
+
+        let app = Router::new().route(
+            "/v1/rerank",
+            post(|Json(body): Json<Value>| async move {
+                let q = body
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let results = if q.contains("unanswerable") {
+                    json!([
+                        {"index": 0, "relevance_score": -11.0},
+                        {"index": 1, "relevance_score": -10.5}
+                    ])
+                } else {
+                    json!([
+                        {"index": 0, "relevance_score": -6.0},
+                        {"index": 1, "relevance_score": 4.2}
+                    ])
+                };
+                Json(json!({ "results": results }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            drop(axum::serve(listener, app).await);
+        });
+
+        let reranker = HttpRecallReranker::new(
+            &format!("http://{addr}"),
+            Some("bge-reranker-v2-m3".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(reranker.name(), "bge-reranker-v2-m3");
+
+        let cands = vec![
+            (
+                "Note 1".to_owned(),
+                "Unrelated shopping list".to_owned(),
+                0.9,
+            ),
+            (
+                "Note 2".to_owned(),
+                "Peanut allergy warning in Arabic and English".to_owned(),
+                0.4,
+            ),
+        ];
+        let (ranked, abstained) = reranker.rerank("peanut allergy", &cands).await.unwrap();
+        assert!(!abstained);
+        assert_eq!(ranked[0].index, 1);
+        assert!(ranked[0].score > ranked[1].score);
+
+        let (_ranked2, abstained2) = reranker
+            .rerank("unanswerable random question", &cands)
+            .await
+            .unwrap();
+        assert!(abstained2);
+
+        srv.abort();
     }
 }
