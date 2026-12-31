@@ -1202,6 +1202,11 @@ impl RecallService {
         let intent = classify_query_intent(query);
         let reranker = self.inner.reranker.get();
         let rerank_cap = if intent.preference_or_persona { 64 } else { 36 };
+        let list_cap = if reranker.is_some() {
+            EACH.max(rerank_cap)
+        } else {
+            EACH
+        };
         let stage1_limit = if reranker.is_some() {
             limit.max(rerank_cap)
         } else {
@@ -1223,41 +1228,10 @@ impl RecallService {
                 self.in_room(kept, &effective)
                     .await?
                     .iter()
-                    .take(EACH.max(rerank_cap))
+                    .take(list_cap)
                     .map(|doc| doc.id)
                     .collect(),
             );
-        }
-
-        // Aggregation / multi-clause query fan-out (`opensecond-memory::pipeline::decompose_query`).
-        if intent.is_aggregation {
-            let sub_queries = decompose_query(query);
-            if sub_queries.len() >= 2 {
-                for sub_q in sub_queries.iter().take(3) {
-                    let sq_words = query_words(sub_q);
-                    if sq_words.is_empty() {
-                        continue;
-                    }
-                    let found = self
-                        .store()
-                        .search_words(&match_query(&sq_words), WORD_CANDIDATES / 2, scope)
-                        .await?;
-                    let kept = found
-                        .into_iter()
-                        .filter(|doc| effective.keeps(doc))
-                        .collect();
-                    let sub_ids: Vec<i64> = self
-                        .in_room(kept, &effective)
-                        .await?
-                        .iter()
-                        .take(24)
-                        .map(|doc| doc.id)
-                        .collect();
-                    if !sub_ids.is_empty() {
-                        lists.push(sub_ids);
-                    }
-                }
-            }
         }
 
         let asked = vec![embed_query(query)];
@@ -1286,9 +1260,8 @@ impl RecallService {
             .await
             .unwrap_or_default();
             let mut ids = Vec::new();
-            let vector_cap = EACH.max(rerank_cap);
             for chunk in near.chunks(NEAR_CANDIDATES) {
-                if ids.len() >= vector_cap {
+                if ids.len() >= list_cap {
                     break;
                 }
                 let chunk: Vec<i64> = chunk.iter().map(|(id, _)| *id).collect();
@@ -1299,7 +1272,7 @@ impl RecallService {
                     .filter(|doc| effective.keeps(doc))
                     .collect();
                 for doc in self.in_room(kept, &effective).await? {
-                    if ids.len() >= vector_cap {
+                    if ids.len() >= list_cap {
                         break;
                     }
                     ids.push(doc.id);
@@ -1309,30 +1282,47 @@ impl RecallService {
         }
 
         let ranked_ids = opensecond_core::memory::recall::fuse(&lists);
-        let mut docs = self.store().docs(&ranked_ids).await?;
+        let docs = self.store().docs(&ranked_ids).await?;
         let mut stage1 = rank_and_dedup(&lists, &docs, stage1_limit, self.now());
 
-        // Space-isolated 2-hop bridge-entity expansion (`opensecond-memory::pipeline::multihop`).
-        let bridge_ids = self
-            .expand_bridge_candidates(query, &stage1, &effective, scope, &mut docs)
-            .await?;
-        if !bridge_ids.is_empty() {
-            lists.push(bridge_ids);
-            stage1 = rank_and_dedup(&lists, &docs, stage1_limit, self.now());
-        }
-
         // Optional Stage-2 Neural Cross-Encoder Reranking (`opensecond-memory::pipeline::HttpReranker`).
-        let mut hits: Vec<Doc> = if let Some(rr) = reranker
-            && stage1.len() > 1
-        {
-            let (rescored, _abstained) = self
-                .apply_reranker(rr.as_ref(), query, stage1, RERANK_SEARCH_TIMEOUT)
-                .await;
-            rescored
-                .into_iter()
-                .take(limit)
-                .map(|(doc, _)| doc)
-                .collect()
+        // Aggregation fan-out and Space-isolated 2-hop bridge expansion are appended as low-prior
+        // tail candidates ONLY when a Stage-2 cross-encoder is active to judge them, keeping
+        // Stage-1 primary RRF completely un-diluted (both without a reranker and on timeout fallback).
+        let mut hits: Vec<Doc> = if let Some(rr) = reranker {
+            let mut seen_ids: HashSet<i64> = stage1.iter().map(|(d, _)| d.id).collect();
+            let tail_prior = stage1.last().map_or(0.005, |(_, s)| *s * 0.5);
+            if intent.is_aggregation {
+                let agg_docs = self
+                    .expand_aggregation_candidates(query, &effective, scope, &seen_ids)
+                    .await?;
+                for doc in agg_docs {
+                    if seen_ids.insert(doc.id) {
+                        stage1.push((doc, tail_prior));
+                    }
+                }
+            }
+            let bridge_docs = self
+                .expand_bridge_candidates(query, &stage1, &effective, scope, &seen_ids)
+                .await?;
+            for doc in bridge_docs {
+                if seen_ids.insert(doc.id) {
+                    stage1.push((doc, tail_prior));
+                }
+            }
+            stage1.truncate(64);
+            if stage1.len() > 1 {
+                let (rescored, _abstained) = self
+                    .apply_reranker(rr.as_ref(), query, stage1, RERANK_SEARCH_TIMEOUT)
+                    .await;
+                rescored
+                    .into_iter()
+                    .take(limit)
+                    .map(|(doc, _)| doc)
+                    .collect()
+            } else {
+                stage1.into_iter().take(limit).map(|(doc, _)| doc).collect()
+            }
         } else {
             stage1.into_iter().take(limit).map(|(doc, _)| doc).collect()
         };
@@ -1356,14 +1346,52 @@ impl RecallService {
         })
     }
 
+    async fn expand_aggregation_candidates(
+        &self,
+        query: &str,
+        effective: &Filter,
+        scope: &ReadableScope,
+        existing_ids: &HashSet<i64>,
+    ) -> Result<Vec<Doc>, RecallError> {
+        let sub_queries = decompose_query(query);
+        if sub_queries.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut seen = existing_ids.clone();
+        let mut added = Vec::new();
+        for sub_q in sub_queries.iter().take(3) {
+            let sq_words = query_words(sub_q);
+            if sq_words.is_empty() {
+                continue;
+            }
+            let found = self
+                .store()
+                .search_words(&match_query(&sq_words), WORD_CANDIDATES / 2, scope)
+                .await?;
+            let kept: Vec<Doc> = found
+                .into_iter()
+                .filter(|doc| !seen.contains(&doc.id) && effective.keeps(doc))
+                .collect();
+            for doc in self.in_room(kept, effective).await? {
+                if seen.insert(doc.id) {
+                    added.push(doc);
+                }
+                if added.len() >= 12 {
+                    return Ok(added);
+                }
+            }
+        }
+        Ok(added)
+    }
+
     async fn expand_bridge_candidates(
         &self,
         query: &str,
         seeds: &[(Doc, f64)],
         effective: &Filter,
         scope: &ReadableScope,
-        docs: &mut HashMap<i64, Doc>,
-    ) -> Result<Vec<i64>, RecallError> {
+        existing_ids: &HashSet<i64>,
+    ) -> Result<Vec<Doc>, RecallError> {
         if seeds.is_empty() {
             return Ok(Vec::new());
         }
@@ -1387,7 +1415,7 @@ impl RecallService {
         if entities.is_empty() {
             return Ok(Vec::new());
         }
-        let existing_ids: HashSet<i64> = seeds.iter().map(|(d, _)| d.id).collect();
+        let mut seen = existing_ids.clone();
         let mut added = Vec::new();
         for entity in entities {
             let e_words = query_words(&entity);
@@ -1400,16 +1428,14 @@ impl RecallService {
                 .await?;
             let kept: Vec<Doc> = found
                 .into_iter()
-                .filter(|doc| !existing_ids.contains(&doc.id) && effective.keeps(doc))
+                .filter(|doc| !seen.contains(&doc.id) && effective.keeps(doc))
                 .collect();
             for doc in self.in_room(kept, effective).await? {
-                let id = doc.id;
-                docs.entry(id).or_insert(doc);
-                if !added.contains(&id) {
-                    added.push(id);
+                if seen.insert(doc.id) {
+                    added.push(doc);
                 }
                 if added.len() >= 12 {
-                    break;
+                    return Ok(added);
                 }
             }
         }
