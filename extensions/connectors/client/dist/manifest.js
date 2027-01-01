@@ -1,5 +1,11 @@
 /** Canonical identifier for the Jisr client extension. */
 export const JISR_PLUGIN_ID = "jisr";
+/** Canonical Desktop UI slot declarations for the Jisr extension. */
+export const JISR_DESKTOP_UI_SLOTS = [
+    { slot: "settings_panel", slotId: "jisr-settings", title: "Jisr Bridges", priority: 40 },
+];
+/** Canonical lazy activation events for the Jisr Desktop extension. */
+export const JISR_DESKTOP_ACTIVATION_EVENTS = ["onSlot:settings_panel"];
 const DEFAULT_JISR_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events"];
 const DEFAULT_JISR_ACTIVATION_EVENTS = ["onSlot:settings_panel"];
 const BASE_JISR_MANIFEST = {
@@ -26,4 +32,15 @@ export function createJisrManifest(overrides) {
         defaultEnabled: overrides?.defaultEnabled ?? BASE_JISR_MANIFEST.defaultEnabled,
         activationEvents: [...(overrides?.activationEvents ?? DEFAULT_JISR_ACTIVATION_EVENTS)],
     };
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-connectors` (Jisr). */
+export function createJisrDesktopManifest(overrides) {
+    return createJisrManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        uiSlots: JISR_DESKTOP_UI_SLOTS,
+        activationEvents: JISR_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

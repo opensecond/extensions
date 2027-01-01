@@ -10,6 +10,7 @@ mod replay;
 mod routes;
 mod score;
 pub mod service;
+pub mod storage;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -18,8 +19,9 @@ use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
-    Capability, HookKind, OpenSecondPlugin, PluginContext, PluginError, PluginHealth,
-    PluginManifest, PluginRouter, PluginSlotKind, UiSlotDecl,
+    Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
+    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, PluginStoreHandle,
+    UiSlotDecl,
 };
 
 pub use crate::host::{
@@ -28,13 +30,23 @@ pub use crate::host::{
     WakeReceiptRow,
 };
 pub use crate::service::{LabError, LabService};
+pub use crate::storage::{
+    LabPluginStoreProvider, LabWakeCounter, NoLabWakeCounter, PluginLabStorage,
+};
 
 /// Canonical plugin identifier for Developer Mode Lab.
 pub const LAB_PLUGIN_ID: &str = "lab";
 
-const LAB_CAPABILITIES: &[Capability] = &[Capability::RegisterRoutes];
+const LAB_CAPABILITIES: &[Capability] = &[Capability::RegisterRoutes, Capability::PluginStorage];
 
 const LAB_HOOKS: &[HookKind] = &[];
+
+const LAB_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
+    version: 1,
+    name: Cow::Borrowed("lab_storage"),
+}];
+
+const MIGRATION_0001: &str = include_str!("../migrations/0001_lab_storage.sql");
 
 const LAB_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SettingsPanel,
@@ -57,7 +69,7 @@ pub const LAB_MANIFEST: PluginManifest = PluginManifest {
     ),
     capabilities: Cow::Borrowed(LAB_CAPABILITIES),
     hooks: Cow::Borrowed(LAB_HOOKS),
-    migrations: Cow::Borrowed(&[]),
+    migrations: Cow::Borrowed(LAB_MIGRATIONS),
     ui_slots: Cow::Borrowed(LAB_UI_SLOTS),
     settings_schema: None,
     default_enabled: true,
@@ -67,6 +79,7 @@ pub const LAB_MANIFEST: PluginManifest = PluginManifest {
 struct LabPluginInner {
     initialized: AtomicBool,
     service: OnceLock<LabService>,
+    plugin_store: OnceLock<PluginStoreHandle>,
 }
 
 /// Shared handle passed into Lab HTTP handlers; supports binding before or after `init`.
@@ -84,8 +97,15 @@ impl LabPluginState {
         self.inner.service.get()
     }
 
-    fn mark_initialized(&self) {
+    fn init(&self, ctx: &PluginContext) {
+        if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
+        }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn is_initialized(&self) -> bool {
@@ -120,6 +140,12 @@ impl LabPlugin {
     pub fn service(&self) -> Option<&LabService> {
         self.state.service()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for LabPlugin {
@@ -127,12 +153,16 @@ impl OpenSecondPlugin for LabPlugin {
         &LAB_MANIFEST
     }
 
+    fn migrations(&self) -> Vec<PluginMigration> {
+        vec![PluginMigration::named(1, "lab_storage", MIGRATION_0001)]
+    }
+
     fn as_any(&self) -> Option<&dyn Any> {
         Some(self)
     }
 
-    fn init<'a>(&'a self, _ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
-        self.state.mark_initialized();
+    fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
+        self.state.init(ctx);
         Box::pin(async { Ok(()) })
     }
 
@@ -163,18 +193,88 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use opensecond_core::ManualClock;
-    use opensecond_plugin_sdk::{PluginHealthStatus, is_valid_plugin_id};
+    use opensecond_plugin_sdk::{
+        PluginHealthStatus, PluginStorageBackend, SqlParam, SqlRow, is_valid_plugin_id,
+    };
+    use serde_json::Value;
     use tower::ServiceExt as _;
 
     use super::*;
 
+    #[derive(Debug, Default)]
+    struct DummyLabStore;
+
+    impl PluginStorageBackend for DummyLabStore {
+        fn plugin_id(&self) -> &str {
+            LAB_PLUGIN_ID
+        }
+
+        #[expect(
+            clippy::unnecessary_literal_bound,
+            reason = "PluginStorageBackend::table_prefix returns &str"
+        )]
+        fn table_prefix(&self) -> &str {
+            "plugin_lab_"
+        }
+
+        fn execute<'a>(
+            &'a self,
+            _sql: &'a str,
+            _params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<u64, PluginError>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn query<'a>(
+            &'a self,
+            _sql: &'a str,
+            _params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_setting<'a>(
+            &'a self,
+            _key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Value>, PluginError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn set_setting<'a>(
+            &'a self,
+            _key: &'a str,
+            _value: Value,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn delete_setting<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
     #[test]
     fn manifest_and_openapi_routes_match_contract() {
         let plugin = LabPlugin::new();
-        assert!(is_valid_plugin_id(&plugin.manifest().id));
-        assert_eq!(plugin.manifest().id, LAB_PLUGIN_ID);
+        let manifest = plugin.manifest();
+        assert!(is_valid_plugin_id(&manifest.id));
+        assert_eq!(manifest.id, LAB_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some("/api/lab"));
-        assert!(plugin.manifest().default_enabled);
+        assert!(manifest.default_enabled);
+        assert!(manifest.capabilities.contains(&Capability::PluginStorage));
+        assert_eq!(manifest.migrations.len(), 1);
+        assert_eq!(manifest.migrations[0].version, 1);
+        assert_eq!(manifest.migrations[0].name, "lab_storage");
+
+        let migrations = plugin.migrations();
+        assert_eq!(migrations.len(), 1);
+        assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[0].name, "lab_storage");
+        assert!(migrations[0].sql.contains("plugin_lab_labels"));
+        assert!(migrations[0].sql.contains("plugin_lab_labels_at_idx"));
+        assert!(!migrations[0].sql.contains("ON CONFLICT"));
+        assert!(!migrations[0].sql.contains("PRAGMA"));
+        assert!(!migrations[0].sql.contains("REFERENCES"));
 
         let router = plugin.register_routes(PluginRouter::new());
         let doc = router.into_inner().into_openapi();
@@ -196,6 +296,7 @@ mod tests {
     async fn init_bind_health_and_routes_work() {
         let plugin = LabPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let now = "2026-12-10T12:00:00Z".parse().unwrap();
         let service = LabService::new(
@@ -206,9 +307,11 @@ mod tests {
         plugin.bind_service(service);
         let ctx = PluginContext::builder(LAB_MANIFEST.clone())
             .with_clock(Arc::new(ManualClock::new(now)))
+            .with_plugin_store(PluginStoreHandle::new(Arc::new(DummyLabStore)))
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let app = plugin
             .register_routes(PluginRouter::new())

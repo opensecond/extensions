@@ -17,11 +17,14 @@ import { validateExtensionViewDocument, type ExtensionViewDocument } from "@open
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WAKE_SUMMARY_QUERY,
+  WAKE_DESKTOP_ACTIVATION_EVENTS,
+  WAKE_DESKTOP_UI_SLOTS,
   WAKE_PLUGIN_ID,
   WAKE_VIEW_ACTIONS,
   buildWakeSettingsView,
   createWakeClient,
   createWakeDeclarativeViewProvider,
+  createWakeDesktopManifest,
   createWakeExtension,
   createWakeManifest,
   createWakeSummaryStore,
@@ -178,6 +181,14 @@ describe("manifest", () => {
     expect(createWakeManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createWakeManifest().defaultEnabled).toBe(true);
     expect(createWakeManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
+
+    const desktopManifest = createWakeDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.defaultEnabled).toBe(true);
+    expect(desktopManifest.uiSlots).toEqual(WAKE_DESKTOP_UI_SLOTS);
+    expect(desktopManifest.activationEvents).toEqual(WAKE_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 

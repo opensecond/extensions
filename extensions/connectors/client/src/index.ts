@@ -1,4 +1,10 @@
-export { JISR_PLUGIN_ID, createJisrManifest } from "./manifest.js";
+export {
+  JISR_DESKTOP_ACTIVATION_EVENTS,
+  JISR_DESKTOP_UI_SLOTS,
+  JISR_PLUGIN_ID,
+  createJisrDesktopManifest,
+  createJisrManifest,
+} from "./manifest.js";
 export { createJisrClient, type JisrClient } from "./api.js";
 export {
   formatJisrConnectorName,

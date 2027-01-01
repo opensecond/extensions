@@ -11,6 +11,8 @@ import { HOST_HTTP_TOKEN, ManifestValidationError, createClientKernel } from "@o
 import type { HostHttpClient, HostHttpOptions } from "@opensecond/client-kernel/host";
 import { describe, expect, it, vi } from "vitest";
 import {
+  FOCUS_DESKTOP_ACTIVATION_EVENTS,
+  FOCUS_DESKTOP_UI_SLOTS,
   FOCUS_PLUGIN_ID,
   FOCUS_ROOM_STORE_CONTRIBUTION_ID,
   FOCUS_ROUTE_ID,
@@ -18,6 +20,7 @@ import {
   builtinAiLinkLabel,
   builtinAiPlace,
   createFocusClient,
+  createFocusDesktopManifest,
   createFocusExtension,
   createFocusManifest,
   createFocusRoomStore,
@@ -171,6 +174,21 @@ describe("createFocusManifest", () => {
         uiSlots: [{ slot: "right_rail", slotId: "focus-stack-rail", title: "Focus", priority: 10 }],
       }),
     ).toThrow(ManifestValidationError);
+  });
+
+  it("builds the canonical Desktop manifest with Focus UI slots and activation events", () => {
+    const desktop = createFocusDesktopManifest();
+    expect(desktop.id).toBe(FOCUS_PLUGIN_ID);
+    expect(desktop.platforms).toEqual(["desktop"]);
+    expect(desktop.serverManaged).toBe(true);
+    expect(desktop.defaultEnabled).toBe(true);
+    expect(desktop.uiSlots).toEqual(FOCUS_DESKTOP_UI_SLOTS);
+    expect(desktop.activationEvents).toEqual(FOCUS_DESKTOP_ACTIVATION_EVENTS);
+
+    const overridden = createFocusDesktopManifest({ defaultEnabled: false, activationEvents: ["onSlot:right_rail"] });
+    expect(overridden.defaultEnabled).toBe(false);
+    expect(overridden.activationEvents).toEqual(["onSlot:right_rail"]);
+    expect(createFocusDesktopManifest().activationEvents).toEqual(FOCUS_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 
