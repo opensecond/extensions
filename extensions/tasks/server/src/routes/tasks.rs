@@ -648,7 +648,7 @@ async fn detail(
             &plan_rows,
             row.eta.as_deref(),
             row.plan_updated,
-            row.unplanned_turn.map(i64::from),
+            row.unplanned_turn,
         ));
     }
 
@@ -707,7 +707,7 @@ async fn detail(
         &plan_rows,
         row.eta.as_deref(),
         row.plan_updated,
-        row.unplanned_turn.map(i64::from),
+        row.unplanned_turn,
     );
 
     Json(TaskPage {
