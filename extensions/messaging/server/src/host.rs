@@ -150,17 +150,91 @@ pub trait MessagingCoreStorage: fmt::Debug + Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Fact>, MessagingStorageError>>;
 }
 
-/// Typed wrapper around [`MessagingCoreStorage`]'s JSON settings methods.
+/// Narrow key-value JSON settings port backed by plugin-scoped or kernel settings.
+pub trait MessagingSettingsStorage: fmt::Debug + Send + Sync {
+    /// Reads a JSON setting value for `key`.
+    fn get_json<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Value>, MessagingStorageError>>;
+
+    /// Stores a JSON setting value for `key`.
+    fn set_json<'a>(
+        &'a self,
+        key: &'a str,
+        value: Value,
+    ) -> BoxFuture<'a, Result<(), MessagingStorageError>>;
+
+    /// Removes `key`, returning whether it existed.
+    fn remove_json<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<bool, MessagingStorageError>>;
+
+    /// Atomically reads, transforms, and writes the JSON setting value for `key`.
+    fn update_json<'a>(
+        &'a self,
+        key: &'a str,
+        change: Box<dyn FnOnce(Option<Value>) -> Result<Value, MessagingStorageError> + Send + 'a>,
+    ) -> BoxFuture<'a, Result<(), MessagingStorageError>>;
+}
+
+#[derive(Debug)]
+struct CoreSettingsAdapter(Arc<dyn MessagingCoreStorage>);
+
+impl MessagingSettingsStorage for CoreSettingsAdapter {
+    fn get_json<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Value>, MessagingStorageError>> {
+        self.0.get_json(key)
+    }
+
+    fn set_json<'a>(
+        &'a self,
+        key: &'a str,
+        value: Value,
+    ) -> BoxFuture<'a, Result<(), MessagingStorageError>> {
+        self.0.set_json(key, value)
+    }
+
+    fn remove_json<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<bool, MessagingStorageError>> {
+        self.0.remove_json(key)
+    }
+
+    fn update_json<'a>(
+        &'a self,
+        key: &'a str,
+        change: Box<dyn FnOnce(Option<Value>) -> Result<Value, MessagingStorageError> + Send + 'a>,
+    ) -> BoxFuture<'a, Result<(), MessagingStorageError>> {
+        self.0.update_json(key, change)
+    }
+}
+
+/// Typed wrapper around a [`MessagingSettingsStorage`] (or [`MessagingCoreStorage`]) JSON
+/// settings port.
 #[derive(Clone, Debug)]
 pub struct MessagingSettings {
-    core: Arc<dyn MessagingCoreStorage>,
+    store: Arc<dyn MessagingSettingsStorage>,
 }
 
 impl MessagingSettings {
-    /// Wraps `core`.
+    /// Wraps `core`'s JSON settings methods.
     #[must_use]
     pub fn new(core: Arc<dyn MessagingCoreStorage>) -> Self {
-        Self { core }
+        Self {
+            store: Arc::new(CoreSettingsAdapter(core)),
+        }
+    }
+
+    /// Wraps a standalone [`MessagingSettingsStorage`] (such as
+    /// [`crate::PluginMessagingSettings`]).
+    #[must_use]
+    pub fn from_storage(store: Arc<dyn MessagingSettingsStorage>) -> Self {
+        Self { store }
     }
 
     /// Reads and deserializes `key`.
@@ -172,7 +246,7 @@ impl MessagingSettings {
         &self,
         key: &SettingKey<T>,
     ) -> Result<Option<T>, MessagingStorageError> {
-        let Some(value) = self.core.get_json(key.name()).await? else {
+        let Some(value) = self.store.get_json(key.name()).await? else {
             return Ok(None);
         };
         serde_json::from_value(value)
@@ -206,7 +280,7 @@ impl MessagingSettings {
         let encoded = serde_json::to_value(value).map_err(|err| {
             MessagingStorageError(format!("encode setting {}: {err}", key.name()))
         })?;
-        self.core.set_json(key.name(), encoded).await
+        self.store.set_json(key.name(), encoded).await
     }
 
     /// Removes `key`, returning whether it existed.
@@ -215,7 +289,7 @@ impl MessagingSettings {
     ///
     /// [`MessagingStorageError`] on storage failure.
     pub async fn remove<T>(&self, key: &SettingKey<T>) -> Result<bool, MessagingStorageError> {
-        self.core.remove_json(key.name()).await
+        self.store.remove_json(key.name()).await
     }
 
     /// Reads `key` (or `default`), mutates it via `change`, and persists it back atomically.
@@ -236,7 +310,7 @@ impl MessagingSettings {
         let key_name = key.name();
         let mut output: Option<R> = None;
         let out_slot = &mut output;
-        self.core
+        self.store
             .update_json(
                 key_name,
                 Box::new(move |current| {

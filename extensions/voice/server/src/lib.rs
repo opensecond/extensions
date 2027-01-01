@@ -21,13 +21,14 @@ use opensecond_core::RoomId;
 use opensecond_plugin_sdk::{
     Capability, HookKind, KernelEventPublisher, MigrationMeta, OpenSecondPlugin, PluginContext,
     PluginError, PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
-    UiSlotDecl,
+    PluginStoreHandle, UiSlotDecl,
 };
 
 use crate::host::VoiceTelemetryStore;
 
 pub use crate::host::{
-    MemoryVoiceStorage, NoVoiceTalkBridge, VoiceAskOutcome, VoiceStorage, VoiceStorageError,
+    LAST_CALL_SETTING_KEY, MemoryVoiceStorage, NoVoiceHostBridge, NoVoiceTalkBridge,
+    PluginVoiceStorage, VoiceAskOutcome, VoiceHostBridge, VoiceStorage, VoiceStorageError,
     VoiceTalkBridge, VoiceTalkError,
 };
 pub use crate::provider::{
@@ -89,6 +90,7 @@ struct VoicePluginInner {
     service: OnceLock<VoiceService>,
     talk: OnceLock<Arc<dyn VoiceTalkBridge>>,
     ctx: OnceLock<PluginContext>,
+    plugin_store: OnceLock<PluginStoreHandle>,
     telemetry: OnceLock<(VoiceTelemetryStore, Option<KernelEventPublisher>)>,
 }
 
@@ -145,6 +147,7 @@ impl VoicePluginState {
         }
         drop(self.inner.ctx.set(ctx.clone()));
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             let telemetry_store = VoiceTelemetryStore::new(store.clone());
             let events = ctx.event_publisher().ok().cloned();
             if let Some(service) = self.inner.service.get() {
@@ -153,6 +156,10 @@ impl VoicePluginState {
             drop(self.inner.telemetry.set((telemetry_store, events)));
         }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn health(&self) -> PluginHealth {
@@ -197,6 +204,12 @@ impl VoicePlugin {
     #[must_use]
     pub fn is_initialized(&self) -> bool {
         self.state.inner.initialized.load(Ordering::Acquire)
+    }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
     }
 }
 
@@ -346,6 +359,7 @@ mod tests {
     async fn init_and_telemetry_transition_health_to_healthy() {
         let plugin = VoicePlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let store = Arc::new(MockStore::default());
         let ctx = PluginContext::builder(VOICE_MANIFEST.clone())
@@ -357,6 +371,7 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let telemetry = VoiceTelemetryStore::new(ctx.plugin_store().unwrap().clone());
         telemetry

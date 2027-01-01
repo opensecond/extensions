@@ -22,7 +22,7 @@ use futures_util::future::BoxFuture;
 use opensecond_core::RoomId;
 use opensecond_plugin_sdk::{
     Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
-    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
+    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, PluginStoreHandle,
     PluginToolRegistrar, UiSlotDecl,
 };
 
@@ -31,8 +31,8 @@ pub use crate::calls::{
     NoTranscriber, TranscribeFailure, TranscriptionJob, transcriber_args,
 };
 pub use crate::host::{
-    CallRecorderPort, CallStorageError, CallsStorage, CallsTelemetryStore, LiveCall,
-    MemoryCallsStorage, NoCallRecorder,
+    CallRecorderPort, CallStorageError, CallsHostBridge, CallsStorage, CallsTelemetryStore,
+    LiveCall, MemoryCallsStorage, NoCallRecorder, NoCallsHostBridge, PluginCallStorage,
 };
 pub use crate::live_call::{
     Chunk, Copilot, CopilotError, Heard, LiveCallParts, LiveCallService, LiveError,
@@ -52,10 +52,16 @@ const CALLS_CAPABILITIES: &[Capability] = &[
 
 const CALLS_HOOKS: &[HookKind] = &[];
 
-const CALLS_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("calls_tables"),
-}];
+const CALLS_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("calls_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("calls_storage"),
+    },
+];
 
 const CALLS_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SettingsPanel,
@@ -86,6 +92,7 @@ pub const CALLS_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_calls_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_calls_storage.sql");
 
 #[derive(Debug, Default)]
 struct CallsPluginInner {
@@ -93,6 +100,7 @@ struct CallsPluginInner {
     calls: OnceLock<CallService>,
     live_calls: OnceLock<LiveCallService>,
     ctx: OnceLock<PluginContext>,
+    plugin_store: OnceLock<PluginStoreHandle>,
     telemetry: OnceLock<CallsTelemetryStore>,
 }
 
@@ -144,6 +152,7 @@ impl CallsPluginState {
     fn init(&self, ctx: &PluginContext) {
         drop(self.inner.ctx.set(ctx.clone()));
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             drop(
                 self.inner
                     .telemetry
@@ -151,6 +160,10 @@ impl CallsPluginState {
             );
         }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn is_initialized(&self) -> bool {
@@ -194,6 +207,12 @@ impl CallsPlugin {
     pub fn live_calls(&self) -> Option<&LiveCallService> {
         self.state.live_calls_ref()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for CallsPlugin {
@@ -206,11 +225,18 @@ impl OpenSecondPlugin for CallsPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration {
-            version: 1,
-            name: "calls_tables".to_owned(),
-            sql: MIGRATION_0001.to_owned(),
-        }]
+        vec![
+            PluginMigration {
+                version: 1,
+                name: "calls_tables".to_owned(),
+                sql: MIGRATION_0001.to_owned(),
+            },
+            PluginMigration {
+                version: 2,
+                name: "calls_storage".to_owned(),
+                sql: MIGRATION_0002.to_owned(),
+            },
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -339,9 +365,25 @@ mod tests {
         assert_eq!(manifest.id, CALLS_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some(opensecond_api::paths::CALLS));
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.migrations().len(), 2);
+        assert_eq!(manifest.migrations.len(), 2);
+        assert_eq!(manifest.migrations[0].version, 1);
+        assert_eq!(manifest.migrations[0].name, "calls_tables");
+        assert_eq!(manifest.migrations[1].version, 2);
+        assert_eq!(manifest.migrations[1].name, "calls_storage");
         assert!(MIGRATION_0001.contains("plugin_calls_events"));
-        assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        assert!(MIGRATION_0002.contains("plugin_calls_records"));
+        assert!(MIGRATION_0002.contains("plugin_calls_lines"));
+        assert!(MIGRATION_0002.contains("plugin_calls_hints"));
+        for sql in [MIGRATION_0001, MIGRATION_0002] {
+            let upper = sql.to_ascii_uppercase();
+            for forbidden in ["ON CONFLICT", "PRAGMA", "REFERENCES"] {
+                assert!(
+                    !upper.contains(forbidden),
+                    "migration contains forbidden SQL construct {forbidden}"
+                );
+            }
+        }
 
         let router = plugin.register_routes(PluginRouter::new());
         let doc = router.into_inner().into_openapi();
@@ -381,6 +423,7 @@ mod tests {
     async fn init_and_telemetry_transition_health_to_healthy() {
         let plugin = CallsPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let now = "2026-10-31T10:00:00Z".parse().unwrap();
         let store = Arc::new(MockStore::default());
@@ -391,6 +434,7 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let telemetry = plugin.state.telemetry().unwrap();
         telemetry
