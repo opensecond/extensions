@@ -1,5 +1,5 @@
 import { HOST_HTTP_TOKEN, } from "@opensecond/client-kernel";
-import { BROWSER_PLUGIN_ID, BROWSER_ROUTE_ID, createBrowserManifest } from "./manifest.js";
+import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID, BROWSER_ROUTE_ID, createBrowserManifest } from "./manifest.js";
 import { extractBrowserEventDevice } from "./model.js";
 import { createBrowserSessionStore } from "./store.js";
 /** Creates the framework-neutral Browser extension wired to host adapters and live event refreshes. */
@@ -64,8 +64,11 @@ export function createBrowserExtension(adapters) {
                     ctx.unregisterSlot(slot.slotId);
                 });
             }
-            if (adapters?.routeLoader && manifest.routes?.some((route) => route.routeId === BROWSER_ROUTE_ID)) {
-                ctx.addDisposable(ctx.registerRoute(BROWSER_ROUTE_ID, adapters.routeLoader));
+            for (const route of manifest.routes ?? []) {
+                const loader = adapters?.routeLoaders?.[route.routeId] ?? adapters?.routeLoader;
+                if (loader) {
+                    ctx.addDisposable(ctx.registerRoute(route.routeId, loader));
+                }
             }
         },
     };

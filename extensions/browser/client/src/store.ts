@@ -2,6 +2,48 @@ import type { BrowserSession } from "@opensecond/api-types";
 import type { HostHttpClient } from "@opensecond/client-kernel";
 import { createBrowserClient } from "./api.js";
 
+/** Storage key used to persist this device's stable browser control identifier. */
+export const BROWSER_DEVICE_STORAGE_KEY = "opensecond.browserDevice";
+
+/** Minimal async key-value storage contract used to persist a browser device identifier. */
+export interface BrowserDeviceStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
+/**
+ * Creates a memoized async resolver returning this device's persisted browser identifier,
+ * generating and persisting a new UUID on first access when absent.
+ */
+export function createBrowserDeviceIdResolver(
+  storage: BrowserDeviceStorage,
+  generateUuid: () => string,
+  key: string = BROWSER_DEVICE_STORAGE_KEY,
+): () => Promise<string> {
+  let known: Promise<string> | null = null;
+
+  return () => {
+    if (known === null) {
+      const pending: Promise<string> = storage
+        .getItem(key)
+        .then(async (held) => {
+          if (held) return held;
+          const id = generateUuid();
+          await storage.setItem(key, id);
+          return id;
+        })
+        .catch((error: unknown) => {
+          if (known === pending) {
+            known = null;
+          }
+          throw error;
+        });
+      known = pending;
+    }
+    return known;
+  };
+}
+
 /** Immutable per-device snapshot emitted by [`BrowserSessionStore`]. */
 export interface BrowserDeviceSessionSnapshot {
   readonly device: string;

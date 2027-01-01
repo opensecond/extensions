@@ -2312,6 +2312,7 @@ dependencies = [
  "opensecond-plugin-sdk",
  "reqwest",
  "rustls",
+ "sea-orm",
  "serde",
  "serde_json",
  "tempfile",

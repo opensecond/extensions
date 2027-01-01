@@ -1,8 +1,10 @@
-import { validateClientManifest } from "@opensecond/client-kernel";
+import { validateClientManifest, } from "@opensecond/client-kernel";
 /** Canonical identifier for the Cloud VM client extension. */
 export const CLOUD_VM_PLUGIN_ID = "cloud-vm";
 /** Canonical route identifier for the Cloud VM Live Screen view. */
 export const LIVE_SCREEN_ROUTE_ID = "LiveScreen";
+/** Canonical lazy activation events for the Cloud VM Desktop extension. */
+export const CLOUD_VM_DESKTOP_ACTIVATION_EVENTS = ["onEvent:cloud-vm.*"];
 const DEFAULT_CLOUD_VM_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events", "routes"];
 const BASE_CLOUD_VM_MANIFEST = {
     id: CLOUD_VM_PLUGIN_ID,
@@ -23,9 +25,21 @@ export function createCloudVmManifest(overrides) {
         version: overrides?.version ?? BASE_CLOUD_VM_MANIFEST.version,
         description: overrides?.description ?? BASE_CLOUD_VM_MANIFEST.description,
         capabilities: overrides?.capabilities ? [...new Set(overrides.capabilities)] : [...BASE_CLOUD_VM_MANIFEST.capabilities],
+        ...(overrides?.activationEvents ? { activationEvents: [...new Set(overrides.activationEvents)] } : {}),
         serverManaged: overrides?.serverManaged ?? BASE_CLOUD_VM_MANIFEST.serverManaged,
         defaultEnabled: overrides?.defaultEnabled ?? BASE_CLOUD_VM_MANIFEST.defaultEnabled,
     };
     validateClientManifest(manifest);
     return manifest;
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-cloud-vm`. */
+export function createCloudVmDesktopManifest(overrides) {
+    return createCloudVmManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        capabilities: ["lifecycle", "services", "events"],
+        activationEvents: CLOUD_VM_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

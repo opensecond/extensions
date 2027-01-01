@@ -9,11 +9,13 @@ import {
 } from "@opensecond/client-kernel";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CLOUD_VM_DESKTOP_ACTIVATION_EVENTS,
   CLOUD_VM_PLUGIN_ID,
   LIVE_SCREEN_ROUTE_ID,
   canSleepCloudVm,
   canWakeCloudVm,
   createCloudVmClient,
+  createCloudVmDesktopManifest,
   createCloudVmExtension,
   createCloudVmManifest,
   createCloudVmStore,
@@ -126,6 +128,34 @@ describe("manifest", () => {
         routes: [{ routeId: LIVE_SCREEN_ROUTE_ID, title: "Live Screen" }],
       }),
     ).toThrow(ManifestValidationError);
+  });
+
+  it("produces a valid canonical Desktop manifest with lazy activation events and merges overrides cleanly", () => {
+    expect(CLOUD_VM_DESKTOP_ACTIVATION_EVENTS).toEqual(["onEvent:cloud-vm.*"]);
+
+    const desktopManifest = createCloudVmDesktopManifest();
+    expect(desktopManifest).toEqual({
+      id: "cloud-vm",
+      name: "Cloud VM",
+      version: "0.1.0",
+      description: "Cloud VM controls, sleep/wake lifecycle status, and live screen viewing.",
+      platforms: ["desktop"],
+      capabilities: ["lifecycle", "services", "events"],
+      activationEvents: ["onEvent:cloud-vm.*"],
+      serverManaged: true,
+      defaultEnabled: true,
+    });
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+
+    const overridden = createCloudVmDesktopManifest({
+      activationEvents: ["onEvent:cloud-vm.*", "onEvent:cloud-vm.*", "onSlot:right_rail"],
+      capabilities: ["lifecycle", "services", "events", "ui_slots"],
+      defaultEnabled: false,
+    });
+    expect(overridden.activationEvents).toEqual(["onEvent:cloud-vm.*", "onSlot:right_rail"]);
+    expect(overridden.capabilities).toEqual(["lifecycle", "services", "events", "ui_slots"]);
+    expect(overridden.defaultEnabled).toBe(false);
+    expect(createCloudVmDesktopManifest().activationEvents).toEqual(["onEvent:cloud-vm.*"]);
   });
 });
 
@@ -424,6 +454,28 @@ describe("createCloudVmExtension kernel integration", () => {
     await flushMicrotasks();
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
+    expect(kernel.unregisterPlugin(CLOUD_VM_PLUGIN_ID)).toBe(true);
+  });
+
+  it("supports lazy Desktop registration via createCloudVmDesktopManifest", async () => {
+    const vm = makeVm({ id: "vm-desktop-1", state: "running" });
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce({ vms: [vm] });
+
+    const store = createCloudVmStore();
+    const manifest = createCloudVmDesktopManifest();
+    const kernel = createClientKernel({ platform: "desktop" });
+    kernel.registerService(HOST_HTTP_TOKEN, http);
+    expect(
+      kernel.registerLazyPlugin(manifest, () => Promise.resolve(createCloudVmExtension({ manifest, store, getHttp: () => http }))),
+    ).toBe(true);
+    expect(kernel.isPluginActivated(CLOUD_VM_PLUGIN_ID)).toBe(false);
+
+    expect(await kernel.activateForEvent("onEvent:cloud-vm.*")).toEqual([CLOUD_VM_PLUGIN_ID]);
+    expect(kernel.isPluginActivated(CLOUD_VM_PLUGIN_ID)).toBe(true);
+    expect(kernel.emitEvent({ pluginId: CLOUD_VM_PLUGIN_ID, topic: "vm_state_changed" })).toBe(1);
+    await flushMicrotasks();
+    expect(store.getSnapshot().vms).toEqual([vm]);
     expect(kernel.unregisterPlugin(CLOUD_VM_PLUGIN_ID)).toBe(true);
   });
 });
