@@ -14,6 +14,8 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  BRIEFINGS_DESKTOP_ACTIVATION_EVENTS,
+  BRIEFINGS_DESKTOP_UI_SLOTS,
   BRIEFINGS_PLUGIN_ID,
   BRIEFINGS_VIEW_ACTIONS,
   buildBriefingsSettingsView,
@@ -21,6 +23,7 @@ import {
   countBriefingsPendingReviews,
   createBriefingsClient,
   createBriefingsDeclarativeViewProvider,
+  createBriefingsDesktopManifest,
   createBriefingsExtension,
   createBriefingsManifest,
   createBriefingsSummaryStore,
@@ -30,6 +33,7 @@ import {
   formatBriefingsPrepSubtitle,
   formatBriefingsSidebarStatusLabel,
   hasActiveBriefingsPreps,
+  mapBriefingsSidebarNodeTestId,
 } from "./index.js";
 
 function makeSummary(overrides?: Partial<BriefingsSummaryResponse>): BriefingsSummaryResponse {
@@ -153,6 +157,15 @@ describe("manifest", () => {
     expect(createBriefingsManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createBriefingsManifest().defaultEnabled).toBe(true);
     expect(createBriefingsManifest().activationEvents).toEqual(["onSlot:settings_panel", "onSlot:sidebar_section"]);
+
+    const desktopManifest = createBriefingsDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.uiSlots).toEqual(BRIEFINGS_DESKTOP_UI_SLOTS);
+    expect(desktopManifest.activationEvents).toEqual(BRIEFINGS_DESKTOP_ACTIVATION_EVENTS);
+    expect(mapBriefingsSidebarNodeTestId("prep-design")).toBe("briefings-sidebar-prep-design");
+    expect(mapBriefingsSidebarNodeTestId("briefings-sidebar-section")).toBe("briefings-sidebar-section");
   });
 });
 

@@ -1,5 +1,5 @@
 import { type ClientPlugin, type ClientPluginContext, type ClientPluginHooks, type ClientPluginManifest, type HostHttpClient } from "@opensecond/client-kernel";
-import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "./manifest.js";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "./manifest.js";
 import { type DiaryNotesStore } from "./store.js";
 /** Lazy UI slot loader contributed by a host shell to the Diary extension. */
 export interface DiaryExtensionSlotRegistration<TComponent = unknown> {
@@ -16,6 +16,15 @@ export interface DiaryExtensionRouteLoaders<TRoute = unknown> {
     readonly [QUICK_NOTE_ROUTE_ID]?: () => Promise<{
         default: TRoute;
     }>;
+    readonly [DIARY_PAGE_ROUTE_ID]?: () => Promise<{
+        default: TRoute;
+    }>;
+    readonly [DIARY_QUICK_NOTE_ROUTE_ID]?: () => Promise<{
+        default: TRoute;
+    }>;
+    readonly [routeId: string]: (() => Promise<{
+        default: TRoute;
+    }>) | undefined;
 }
 /** Platform-specific adapters injected when constructing the Diary [`ClientPlugin`]. */
 export interface DiaryExtensionAdapters<TSlot = unknown, TRoute = unknown> {

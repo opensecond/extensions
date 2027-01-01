@@ -40,3 +40,5 @@ export declare function buildBriefingsSettingsView(state: BriefingsViewState): E
 export declare function buildBriefingsSidebarView(state: BriefingsViewState): ExtensionViewDocument;
 /** Creates a framework-neutral [`DeclarativeViewProvider`] backed by a [`BriefingsSummaryStore`]. */
 export declare function createBriefingsDeclarativeViewProvider(options: BriefingsDeclarativeViewProviderOptions): DeclarativeViewProvider;
+/** Maps a Briefings sidebar declarative node ID to its stable host test ID. */
+export declare function mapBriefingsSidebarNodeTestId(nodeId: string): string;

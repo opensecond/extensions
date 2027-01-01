@@ -14,7 +14,7 @@ mod tools;
 use std::any::Any;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_api::paths;
@@ -32,8 +32,8 @@ pub use crate::service::{
     text_of, truthy,
 };
 pub use crate::storage::{
-    CalendarStorage, CalendarStorageError, CloudCalendarBridge, CloudNewEvent, DayEventRecord,
-    MemoryCalendarStorage, NoCloudCalendar,
+    CalendarActivitySink, CalendarStorage, CalendarStorageError, CloudCalendarBridge,
+    CloudNewEvent, DayEventRecord, MemoryCalendarStorage, NoCloudCalendar, PluginCalendarStorage,
 };
 
 /// Canonical plugin identifier for Calendar & Reminders.
@@ -48,10 +48,16 @@ const CALENDAR_CAPABILITIES: &[Capability] = &[
 
 const CALENDAR_HOOKS: &[HookKind] = &[];
 
-const CALENDAR_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("calendar_tables"),
-}];
+const CALENDAR_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("calendar_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("calendar_storage"),
+    },
+];
 
 const CALENDAR_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SidebarSection,
@@ -82,11 +88,16 @@ pub const CALENDAR_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_calendar_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_calendar_storage.sql");
 
 #[derive(Debug, Default)]
 struct CalendarPluginInner {
     initialized: AtomicBool,
     service: OnceLock<CalendarService>,
+    storage: OnceLock<PluginCalendarStorage>,
+    provider: RwLock<Option<Arc<dyn CalendarProvider>>>,
+    items: RwLock<Option<Arc<dyn CalendarItems>>>,
+    activity: RwLock<Option<Arc<dyn CalendarActivitySink>>>,
     cloud: OnceLock<Arc<dyn CloudCalendarBridge>>,
     telemetry: OnceLock<(CalendarTelemetryStore, Option<KernelEventPublisher>)>,
 }
@@ -121,10 +132,78 @@ impl CalendarPluginState {
         drop(self.inner.cloud.set(cloud));
     }
 
+    fn bind_provider(&self, provider: Arc<dyn CalendarProvider>) {
+        *self
+            .inner
+            .provider
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&provider));
+        if let Some(service) = self.inner.service.get() {
+            service.set_provider(provider);
+        }
+    }
+
+    fn bind_items(&self, items: Arc<dyn CalendarItems>) {
+        *self
+            .inner
+            .items
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&items));
+        if let Some(service) = self.inner.service.get() {
+            service.set_items(items);
+        }
+    }
+
+    fn bind_activity(&self, sink: Arc<dyn CalendarActivitySink>) {
+        *self
+            .inner
+            .activity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&sink));
+        if let Some(storage) = self.inner.storage.get() {
+            storage.set_activity(sink);
+        }
+    }
+
     fn init(&self, ctx: &PluginContext) {
         if let Ok(store) = ctx.plugin_store() {
             let telemetry_store = CalendarTelemetryStore::new(store.clone());
             let events = ctx.event_publisher().ok().cloned();
+            if self.inner.service.get().is_none() {
+                let storage = PluginCalendarStorage::new(store.clone());
+                if let Some(sink) = self
+                    .inner
+                    .activity
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                {
+                    storage.set_activity(sink);
+                }
+                drop(self.inner.storage.set(storage.clone()));
+                let provider = self
+                    .inner
+                    .provider
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(NoCalendar));
+                let items = self
+                    .inner
+                    .items
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(NoItems));
+                let service = CalendarService::new(CalendarParts {
+                    provider,
+                    items,
+                    storage: Arc::new(storage),
+                    clock: ctx.clock_arc(),
+                    zone: ctx.time_zone().clone(),
+                });
+                drop(self.inner.service.set(service));
+            }
             if let Some(service) = self.inner.service.get() {
                 service.attach_telemetry(telemetry_store.clone(), events.clone());
             }
@@ -165,6 +244,21 @@ impl CalendarPlugin {
         self.state.bind_cloud(cloud);
     }
 
+    /// Binds the live [`CalendarProvider`] (e.g., Mac helper) before or after [`OpenSecondPlugin::init`].
+    pub fn bind_provider(&self, provider: Arc<dyn CalendarProvider>) {
+        self.state.bind_provider(provider);
+    }
+
+    /// Binds the live [`CalendarItems`] overlay (tasks/deadlines) before or after [`OpenSecondPlugin::init`].
+    pub fn bind_items(&self, items: Arc<dyn CalendarItems>) {
+        self.state.bind_items(items);
+    }
+
+    /// Binds an optional host [`CalendarActivitySink`] before or after [`OpenSecondPlugin::init`].
+    pub fn bind_activity(&self, sink: Arc<dyn CalendarActivitySink>) {
+        self.state.bind_activity(sink);
+    }
+
     /// Returns the bound [`CalendarService`], if available.
     #[must_use]
     pub fn service(&self) -> Option<&CalendarService> {
@@ -184,7 +278,10 @@ impl OpenSecondPlugin for CalendarPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration::named(1, "calendar_tables", MIGRATION_0001)]
+        vec![
+            PluginMigration::named(1, "calendar_tables", MIGRATION_0001),
+            PluginMigration::named(2, "calendar_storage", MIGRATION_0002),
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -217,20 +314,49 @@ impl OpenSecondPlugin for CalendarPlugin {
 
 #[cfg(test)]
 mod tests {
-    use jiff::tz::TimeZone;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use jiff::{Timestamp, tz::TimeZone};
     use opensecond_core::ManualClock;
     use opensecond_plugin_sdk::{
         PluginHealthStatus, PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow, ToolScope,
         is_valid_plugin_id,
     };
-    use serde_json::{Value, json};
-    use std::sync::Mutex;
+    use serde_json::{Map, Value, json};
 
     use super::*;
 
     #[derive(Debug, Default)]
+    struct MockState {
+        sync_log: Vec<SqlRow>,
+        days: BTreeMap<(String, String), (String, Option<i64>)>,
+        settings: BTreeMap<String, Value>,
+    }
+
+    #[derive(Debug, Default)]
     struct MockStore {
-        rows: Mutex<Vec<SqlRow>>,
+        state: Mutex<MockState>,
+    }
+
+    fn text_param(params: &[SqlParam], idx: usize) -> String {
+        match params.get(idx) {
+            Some(SqlParam::Text(s)) => s.clone(),
+            other => panic!("expected Text param at {idx}, got {other:?}"),
+        }
+    }
+
+    fn assert_calendar_sql(sql: &str) {
+        let upper = sql.to_ascii_uppercase();
+        assert!(
+            !upper.contains("ON CONFLICT"),
+            "forbidden ON CONFLICT in calendar SQL: {sql}"
+        );
+        assert!(
+            sql.contains("plugin_calendar_"),
+            "calendar SQL missing plugin_calendar_ prefix: {sql}"
+        );
     }
 
     impl PluginStorageBackend for MockStore {
@@ -252,38 +378,79 @@ mod tests {
             params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<u64, PluginError>> {
             Box::pin(async move {
-                let mut rows = self.rows.lock().unwrap();
-                if sql.starts_with("INSERT") {
-                    let event_id = match params.first() {
-                        Some(SqlParam::Text(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                    rows.push(
-                        [("event_id".to_owned(), Value::String(event_id))]
-                            .into_iter()
-                            .collect(),
-                    );
+                assert_calendar_sql(sql);
+                let mut state = self.state.lock().unwrap();
+                if sql.contains("plugin_calendar_sync_log") {
+                    if sql.starts_with("INSERT") {
+                        let event_id = text_param(&params, 0);
+                        state.sync_log.push(
+                            [("event_id".to_owned(), Value::String(event_id))]
+                                .into_iter()
+                                .collect(),
+                        );
+                    }
+                    return Ok(1);
                 }
-                Ok(1)
+                if sql.contains("plugin_calendar_days") {
+                    if sql.starts_with("DELETE") {
+                        let day = text_param(&params, 0);
+                        let before = state.days.len();
+                        state.days.retain(|(d, _), _| d != &day);
+                        return Ok(u64::try_from(before - state.days.len()).unwrap_or(0));
+                    }
+                    if sql.starts_with("INSERT") {
+                        let day = text_param(&params, 0);
+                        let id = text_param(&params, 1);
+                        let event = text_param(&params, 2);
+                        let seen = match params.get(3) {
+                            Some(SqlParam::Integer(v)) => Some(*v),
+                            _ => None,
+                        };
+                        state.days.insert((day, id), (event, seen));
+                        return Ok(1);
+                    }
+                }
+                Ok(0)
             })
         }
 
         fn query<'a>(
             &'a self,
             sql: &'a str,
-            _params: Vec<SqlParam>,
+            params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
             Box::pin(async move {
-                let rows = self.rows.lock().unwrap();
-                if sql.contains("COUNT(*)") {
-                    return Ok(vec![
-                        [(
-                            "cnt".to_owned(),
-                            Value::from(i64::try_from(rows.len()).unwrap_or(0)),
-                        )]
-                        .into_iter()
-                        .collect(),
-                    ]);
+                assert_calendar_sql(sql);
+                let state = self.state.lock().unwrap();
+                if sql.contains("plugin_calendar_sync_log") {
+                    if sql.contains("COUNT(*)") {
+                        return Ok(vec![
+                            [(
+                                "cnt".to_owned(),
+                                Value::from(i64::try_from(state.sync_log.len()).unwrap_or(0)),
+                            )]
+                            .into_iter()
+                            .collect(),
+                        ]);
+                    }
+                    return Ok(Vec::new());
+                }
+                if sql.contains("plugin_calendar_days") {
+                    let from = text_param(&params, 0);
+                    let to = text_param(&params, 1);
+                    let rows = state
+                        .days
+                        .iter()
+                        .filter(|((day, _), _)| {
+                            day.as_str() >= from.as_str() && day.as_str() <= to.as_str()
+                        })
+                        .map(|(_, (event, _))| {
+                            [("event".to_owned(), Value::String(event.clone()))]
+                                .into_iter()
+                                .collect()
+                        })
+                        .collect();
+                    return Ok(rows);
                 }
                 Ok(Vec::new())
             })
@@ -291,21 +458,76 @@ mod tests {
 
         fn get_setting<'a>(
             &'a self,
-            _key: &'a str,
+            key: &'a str,
         ) -> BoxFuture<'a, Result<Option<Value>, PluginError>> {
-            Box::pin(async { Ok(None) })
+            let key = key.to_owned();
+            Box::pin(async move { Ok(self.state.lock().unwrap().settings.get(&key).cloned()) })
         }
 
         fn set_setting<'a>(
             &'a self,
-            _key: &'a str,
-            _value: Value,
+            key: &'a str,
+            value: Value,
         ) -> BoxFuture<'a, Result<(), PluginError>> {
-            Box::pin(async { Ok(()) })
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.state.lock().unwrap().settings.insert(key, value);
+                Ok(())
+            })
         }
 
-        fn delete_setting<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
-            Box::pin(async { Ok(()) })
+        fn delete_setting<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.state.lock().unwrap().settings.remove(&key);
+                Ok(())
+            })
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct TestActivity(Mutex<Vec<String>>);
+
+    impl CalendarActivitySink for TestActivity {
+        fn note(&self, text: String) -> BoxFuture<'_, Result<(), CalendarStorageError>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push(text);
+                Ok(())
+            })
+        }
+    }
+
+    #[derive(Debug)]
+    struct StaticProvider(Value);
+
+    impl CalendarProvider for StaticProvider {
+        fn events(
+            &self,
+            _days: i64,
+            _from: String,
+            _to: String,
+            _wait: Duration,
+        ) -> BoxFuture<'_, Result<Value, CalendarError>> {
+            let val = self.0.clone();
+            Box::pin(async move { Ok(val) })
+        }
+
+        fn reminders(&self) -> BoxFuture<'_, Result<Value, CalendarError>> {
+            Box::pin(async { Ok(json!([])) })
+        }
+
+        fn add_event(
+            &self,
+            _event: Map<String, Value>,
+        ) -> BoxFuture<'_, Result<Value, CalendarError>> {
+            Box::pin(async { Ok(json!({ "ok": "Added" })) })
+        }
+
+        fn add_reminder(
+            &self,
+            _reminder: Map<String, Value>,
+        ) -> BoxFuture<'_, Result<Value, CalendarError>> {
+            Box::pin(async { Ok(json!({ "ok": "Added reminder" })) })
         }
     }
 
@@ -317,9 +539,11 @@ mod tests {
         assert_eq!(manifest.id, CALENDAR_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some(paths::CALENDAR));
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.migrations().len(), 2);
         assert!(MIGRATION_0001.contains("plugin_calendar_sync_log"));
         assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        assert!(MIGRATION_0002.contains("plugin_calendar_days"));
+        assert!(!MIGRATION_0002.contains("ON CONFLICT"));
         assert!(!plugin.register_routes(PluginRouter::new()).is_empty());
     }
 
@@ -390,5 +614,162 @@ mod tests {
             "Not added: no Mac helper is set up on this server"
         );
         assert_eq!(mem.activity(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn plugin_calendar_storage_replace_and_between_parity() {
+        let store = Arc::new(MockStore::default());
+        let activity = Arc::new(TestActivity::default());
+        let storage = PluginCalendarStorage::new(PluginStoreHandle::new(store))
+            .with_activity(activity.clone());
+        let t1: Timestamp = "2026-10-19T08:00:00Z".parse().unwrap();
+        let t2: Timestamp = "2026-10-19T09:00:00Z".parse().unwrap();
+
+        storage
+            .replace(
+                &["2026-10-19".to_owned(), "2026-10-20".to_owned()],
+                vec![
+                    DayEventRecord {
+                        day: "2026-10-19".to_owned(),
+                        id: "e1".to_owned(),
+                        event: r#"{"id":"e1","title":"Standup"}"#.to_owned(),
+                    },
+                    DayEventRecord {
+                        day: "2026-10-20".to_owned(),
+                        id: "e2".to_owned(),
+                        event: r#"{"id":"e2","title":"Design"}"#.to_owned(),
+                    },
+                    // Day not in `days` must be ignored.
+                    DayEventRecord {
+                        day: "2026-10-21".to_owned(),
+                        id: "e3".to_owned(),
+                        event: r#"{"id":"e3","title":"Ignored"}"#.to_owned(),
+                    },
+                ],
+                t1,
+            )
+            .await
+            .unwrap();
+
+        let all = storage.between("2026-10-19", "2026-10-21").await.unwrap();
+        assert_eq!(
+            all,
+            vec![
+                r#"{"id":"e1","title":"Standup"}"#,
+                r#"{"id":"e2","title":"Design"}"#,
+            ]
+        );
+
+        // Replacing only 2026-10-19 drops e1 and leaves 2026-10-20 intact.
+        storage
+            .replace(
+                &["2026-10-19".to_owned()],
+                vec![
+                    DayEventRecord {
+                        day: "2026-10-19".to_owned(),
+                        id: "e1-new".to_owned(),
+                        event: r#"{"id":"e1-new","title":"Old"}"#.to_owned(),
+                    },
+                    // Duplicate (day, id) overwrites cleanly via INSERT OR REPLACE.
+                    DayEventRecord {
+                        day: "2026-10-19".to_owned(),
+                        id: "e1-new".to_owned(),
+                        event: r#"{"id":"e1-new","title":"Updated"}"#.to_owned(),
+                    },
+                ],
+                t2,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            storage.between("2026-10-19", "2026-10-19").await.unwrap(),
+            vec![r#"{"id":"e1-new","title":"Updated"}"#]
+        );
+        assert_eq!(
+            storage.between("2026-10-20", "2026-10-20").await.unwrap(),
+            vec![r#"{"id":"e2","title":"Design"}"#]
+        );
+
+        // Empty days list is a no-op.
+        storage.replace(&[], Vec::new(), t2).await.unwrap();
+        assert_eq!(
+            storage
+                .between("2026-10-19", "2026-10-20")
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Settings and activity sink round-trip.
+        storage
+            .set_setting_json("calendarFrom", json!(true))
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.get_setting_json("calendarFrom").await.unwrap(),
+            Some(json!(true))
+        );
+        storage
+            .record_activity("Event: Focus".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(activity.0.lock().unwrap().as_slice(), ["Event: Focus"]);
+    }
+
+    #[tokio::test]
+    async fn init_auto_binds_calendar_service_and_supports_late_provider_binding() {
+        let plugin = CalendarPlugin::new();
+        let store = Arc::new(MockStore::default());
+        let ctx = PluginContext::builder(CALENDAR_MANIFEST.clone())
+            .with_clock(Arc::new(ManualClock::new(
+                "2026-10-21T10:00:00Z".parse().unwrap(),
+            )))
+            .with_time_zone(TimeZone::UTC)
+            .with_plugin_store(PluginStoreHandle::new(store))
+            .build();
+
+        plugin.init(&ctx).await.unwrap();
+        let svc = plugin
+            .service()
+            .expect("init must auto-bind CalendarService over PluginCalendarStorage");
+
+        // Before provider binding, defaults to NoCalendar.
+        let page = svc.view("2026-10-21", "2026-10-21").await.unwrap();
+        assert!(page.note.is_some());
+
+        // Binding provider and activity after init updates the live service cleanly.
+        let activity = Arc::new(TestActivity::default());
+        plugin.bind_activity(activity.clone());
+        plugin.bind_provider(Arc::new(StaticProvider(json!([
+            {
+                "title": "Deep work",
+                "calendar": "Work",
+                "start": "2026-10-21T11:00:00Z",
+                "end": "2026-10-21T12:00:00Z",
+                "allDay": false
+            }
+        ]))));
+
+        let synced = svc.view("2026-10-21", "2026-10-21").await.unwrap();
+        assert_eq!(synced.note, None);
+        assert_eq!(synced.events.len(), 1);
+        assert_eq!(synced.events[0].title, "Deep work");
+
+        let added = svc
+            .add_reminder(
+                json!({ "title": "Ship Wave 1A" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(added, "Added reminder");
+        assert_eq!(
+            activity.0.lock().unwrap().as_slice(),
+            ["Reminder: Ship Wave 1A"]
+        );
     }
 }

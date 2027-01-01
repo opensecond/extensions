@@ -9,12 +9,14 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DARK_DESKTOP_ACTIVATION_EVENTS,
   DARK_PLUGIN_ID,
   DARK_VIEW_ACTIONS,
   areDarkIsolationGuaranteesIntact,
   buildDarkSidebarView,
   createDarkClient,
   createDarkDeclarativeViewProvider,
+  createDarkDesktopManifest,
   createDarkExtension,
   createDarkManifest,
   createDarkSummaryStore,
@@ -128,6 +130,13 @@ describe("manifest", () => {
     expect(createDarkManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createDarkManifest().defaultEnabled).toBe(true);
     expect(createDarkManifest().activationEvents).toEqual(["onSlot:sidebar_section", "onEvent:dark.updated"]);
+
+    const desktopManifest = createDarkDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.capabilities).toEqual(["lifecycle", "services", "events"]);
+    expect(desktopManifest.activationEvents).toEqual(DARK_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 

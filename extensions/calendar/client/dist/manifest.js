@@ -1,8 +1,22 @@
-import { validateClientManifest } from "@opensecond/client-kernel";
+import { validateClientManifest, } from "@opensecond/client-kernel";
 /** Canonical identifier for the Calendar client extension. */
 export const CALENDAR_PLUGIN_ID = "calendar";
-/** Canonical route identifier for the Calendar view. */
+/** Legacy route identifier for the Calendar view. */
 export const CALENDAR_ROUTE_ID = "calendar";
+/** Canonical route identifiers for Desktop surfaces owned by the Calendar extension. */
+export const CALENDAR_DESKTOP_ROUTE_IDS = {
+    page: "calendar.page",
+};
+/** Canonical route identifier for the Desktop Calendar page (`"calendar.page"`). */
+export const CALENDAR_PAGE_ROUTE_ID = CALENDAR_DESKTOP_ROUTE_IDS.page;
+/** Manifest route and deep-link alias declarations for all Calendar Desktop screens. */
+export const CALENDAR_DESKTOP_ROUTES = [
+    { routeId: CALENDAR_DESKTOP_ROUTE_IDS.page, title: "Calendar", presentation: "screen", aliases: ["calendar"] },
+];
+/** Default lazy activation events for the Calendar Desktop extension. */
+export const CALENDAR_DESKTOP_ACTIVATION_EVENTS = [
+    ...CALENDAR_DESKTOP_ROUTES.map((route) => `onRoute:${route.routeId}`),
+];
 const DEFAULT_CALENDAR_CAPABILITIES = ["ui_slots", "lifecycle", "services", "routes"];
 const BASE_CALENDAR_MANIFEST = {
     id: CALENDAR_PLUGIN_ID,
@@ -34,4 +48,15 @@ export function createCalendarManifest(overrides) {
     };
     validateClientManifest(manifest);
     return manifest;
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-calendar` with route and deep-link alias declarations. */
+export function createCalendarDesktopManifest(overrides) {
+    return createCalendarManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        routes: CALENDAR_DESKTOP_ROUTES,
+        activationEvents: CALENDAR_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

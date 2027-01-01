@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -124,8 +124,8 @@ pub struct CalendarService {
 
 #[derive(Debug)]
 struct Inner {
-    provider: Arc<dyn CalendarProvider>,
-    items: Arc<dyn CalendarItems>,
+    provider: RwLock<Arc<dyn CalendarProvider>>,
+    items: RwLock<Arc<dyn CalendarItems>>,
     storage: Arc<dyn CalendarStorage>,
     clock: Arc<dyn Clock>,
     zone: TimeZone,
@@ -162,8 +162,8 @@ impl CalendarService {
         } = parts;
         Self {
             inner: Arc::new(Inner {
-                provider,
-                items,
+                provider: RwLock::new(provider),
+                items: RwLock::new(items),
                 storage,
                 clock,
                 zone,
@@ -172,6 +172,50 @@ impl CalendarService {
                 seq: AtomicU64::new(1),
             }),
         }
+    }
+
+    /// Replaces the live [`CalendarProvider`] (e.g., when binding the Mac helper after plugin
+    /// initialization) and clears the short in-memory read cache.
+    pub fn set_provider(&self, provider: Arc<dyn CalendarProvider>) {
+        *self
+            .inner
+            .provider
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = provider;
+        self.inner
+            .recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Replaces the live [`CalendarItems`] source (tasks/deadlines overlay).
+    pub fn set_items(&self, items: Arc<dyn CalendarItems>) {
+        *self
+            .inner
+            .items
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = items;
+    }
+
+    fn provider(&self) -> Arc<dyn CalendarProvider> {
+        Arc::clone(
+            &self
+                .inner
+                .provider
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    fn items_source(&self) -> Arc<dyn CalendarItems> {
+        Arc::clone(
+            &self
+                .inner
+                .items
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 
     /// Attaches plugin-isolated telemetry storage and event publisher (once initialized).
@@ -247,7 +291,7 @@ impl CalendarService {
     pub async fn view(&self, from: &str, to: &str) -> Result<CalendarPage, CalendarViewError> {
         let (from, to) = rules::range(from, to)?;
         let (events, note) = self.events(from, to).await?;
-        let items = self.inner.items.items(from, to, self.today()).await?;
+        let items = self.items_source().items(from, to, self.today()).await?;
         let events: Vec<CalendarEvent> = events.iter().filter_map(event_of).collect();
         Ok(CalendarPage {
             from: Day::new(day_text(from)),
@@ -307,8 +351,7 @@ impl CalendarService {
             }
         } else {
             match self
-                .inner
-                .provider
+                .provider()
                 .events(days, day_text(from), day_text(to), VIEW_WAIT)
                 .await
             {
@@ -476,8 +519,7 @@ impl CalendarService {
             .checked_add(jiff::Span::new().days(i64::from(days)))
             .unwrap_or(today);
         let read = self
-            .inner
-            .provider
+            .provider()
             .events(i64::from(days), day_text(today), day_text(to), TOOL_WAIT)
             .await;
         self.cached(&key, read).await
@@ -489,7 +531,7 @@ impl CalendarService {
     ///
     /// As [`Self::upcoming`].
     pub async fn reminders(&self) -> Result<String, CalendarStorageError> {
-        let read = self.inner.provider.reminders().await;
+        let read = self.provider().reminders().await;
         self.cached(REMINDERS_KEY, read).await
     }
 
@@ -539,7 +581,7 @@ impl CalendarService {
     ) -> Result<String, CalendarStorageError> {
         let title = text_of(event.get("title"));
         let start = text_of(event.get("start"));
-        let answer = match self.inner.provider.add_event(event).await {
+        let answer = match self.provider().add_event(event).await {
             Ok(answer) => answer,
             Err(error) => return Ok(format!("Not added: {error}")),
         };
@@ -581,7 +623,7 @@ impl CalendarService {
         reminder: Map<String, Value>,
     ) -> Result<String, CalendarStorageError> {
         let title = text_of(reminder.get("title"));
-        match self.inner.provider.add_reminder(reminder).await {
+        match self.provider().add_reminder(reminder).await {
             Ok(answer) => {
                 self.inner
                     .storage

@@ -3,6 +3,7 @@ import {
   HOST_HTTP_TOKEN,
   ManifestValidationError,
   createClientKernel,
+  createMemoryHostStorage,
   validateClientManifest,
   type HostHttpClient,
   type HostHttpOptions,
@@ -10,23 +11,42 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import {
   DIARY_ASSISTANT_AUTHOR,
+  DIARY_DESKTOP_ACTIVATION_EVENTS,
+  DIARY_DESKTOP_ROUTES,
+  DIARY_DESKTOP_ROUTE_IDS,
   DIARY_MAX_NOTE_LENGTH,
+  DIARY_OFFLINE_STORAGE_KEY,
   DIARY_OWNER_AUTHOR,
+  DIARY_PAGE_ROUTE_ID,
   DIARY_PLUGIN_ID,
+  DIARY_QUICK_NOTE_ROUTE_ID,
   DIARY_ROUTE_ID,
+  MAX_NOTE_LEN,
   QUICK_NOTE_ROUTE_ID,
+  RETRY_MS,
+  adaptHostStorageToDiaryPersistStorage,
   countDiaryNotesByAuthor,
   createDiaryClient,
+  createDiaryDesktopManifest,
   createDiaryExtension,
   createDiaryManifest,
   createDiaryNotesStore,
+  createDiaryStore,
   diaryNoteOverLimit,
   extractDiaryNotePreview,
   extractDiaryNoteTitle,
+  hasUnsent,
   isAssistantDiaryNote,
   isNonEmptyDiaryNote,
+  isOlderServer,
+  isUnsent,
+  noteOf,
+  outcomeOf,
+  refusal,
+  shownDiaryNotes,
   sortDiaryNotesNewestFirst,
   trimDiaryNoteText,
+  type DiaryPersistStorage,
 } from "./index.js";
 
 function makeNote(overrides?: Partial<Note>): Note {
@@ -426,5 +446,334 @@ describe("createDiaryExtension kernel integration", () => {
     expect(customHttp.get).toHaveBeenCalledTimes(1);
 
     expect(kernel.unregisterPlugin(DIARY_PLUGIN_ID)).toBe(true);
+  });
+
+  it("exports canonical Desktop route IDs and deep-link aliases and registers desktop route loaders", async () => {
+    expect(DIARY_DESKTOP_ROUTE_IDS).toEqual({
+      page: "diary.page",
+      quickNote: "diary.quick_note",
+    });
+    expect(DIARY_PAGE_ROUTE_ID).toBe("diary.page");
+    expect(DIARY_QUICK_NOTE_ROUTE_ID).toBe("diary.quick_note");
+    expect(DIARY_DESKTOP_ROUTES).toEqual([
+      { routeId: "diary.page", title: "Diary", presentation: "screen", aliases: ["diary"] },
+      { routeId: "diary.quick_note", title: "Quick Note", presentation: "screen", aliases: ["note"] },
+    ]);
+    expect(DIARY_DESKTOP_ACTIVATION_EVENTS).toEqual(["onEvent:diary.*", "onRoute:diary.page", "onRoute:diary.quick_note"]);
+
+    const manifest = createDiaryDesktopManifest();
+    expect(() => validateClientManifest(manifest)).not.toThrow();
+    expect(manifest.platforms).toEqual(["desktop"]);
+    expect(manifest.serverManaged).toBe(true);
+    expect(manifest.routes).toEqual(DIARY_DESKTOP_ROUTES);
+
+    const pageView = { name: "DesktopDiaryPage" };
+    const quickNoteView = { name: "DesktopQuickNoteView" };
+    const kernel = createClientKernel({ platform: "desktop" });
+    kernel.registerPlugin(
+      createDiaryExtension({
+        manifest,
+        routeLoaders: {
+          [DIARY_PAGE_ROUTE_ID]: () => Promise.resolve({ default: pageView }),
+          [DIARY_QUICK_NOTE_ROUTE_ID]: () => Promise.resolve({ default: quickNoteView }),
+        },
+      }),
+    );
+
+    expect(await kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)?.loader()).toEqual({ default: pageView });
+    expect(await kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)?.loader()).toEqual({ default: quickNoteView });
+  });
+});
+
+class FakeHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+
+  get unreachable(): boolean {
+    return this.status === 0;
+  }
+}
+
+function makeMemoryPersistStorage(saved = new Map<string, string>()): DiaryPersistStorage & { saved: Map<string, string> } {
+  return {
+    saved,
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => {
+      saved.set(key, value);
+    },
+    removeItem: (key) => {
+      saved.delete(key);
+    },
+  };
+}
+
+function makeAsyncPersistStorage(saved = new Map<string, string>()): DiaryPersistStorage & { saved: Map<string, string> } {
+  return {
+    saved,
+    getItem: async (key) => {
+      await Promise.resolve();
+      return saved.get(key) ?? null;
+    },
+    setItem: async (key, value) => {
+      await Promise.resolve();
+      saved.set(key, value);
+    },
+    removeItem: async (key) => {
+      await Promise.resolve();
+      saved.delete(key);
+    },
+  };
+}
+
+function makeHandTimers() {
+  const waiting = new Map<number, { run: () => void; ms: number }>();
+  let next = 0;
+  return {
+    waiting,
+    setTimer: (run: () => void, ms: number) => {
+      const id = ++next;
+      waiting.set(id, { run, ms });
+      return id;
+    },
+    clearTimer: (handle: unknown) => {
+      waiting.delete(handle as number);
+    },
+    fire() {
+      const due = [...waiting.values()];
+      waiting.clear();
+      for (const entry of due) entry.run();
+    },
+  };
+}
+
+function setupOfflineDiary(storage: DiaryPersistStorage = makeMemoryPersistStorage()) {
+  const assistantEntry: Note = {
+    uid: "assistant:2026-11-24",
+    who: DIARY_ASSISTANT_AUTHOR,
+    day: "2026-11-24",
+    at: "2026-11-24T18:00:00.000Z",
+    text: "A quiet day.",
+    created: "2026-11-24T18:00:00.000Z",
+    updated: "2026-11-24T18:00:00.000Z",
+  };
+  const held = new Map<string, Note>([[assistantEntry.uid, assistantEntry]]);
+  const saves: NoteSave[] = [];
+  let listCount = 0;
+  let saveOverride: ((send: NoteSave) => Promise<NoteSaved>) | null = null;
+  let listOverride: (() => Promise<NotesPage>) | null = null;
+  const timers = makeHandTimers();
+  let ids = 0;
+
+  const store = createDiaryStore({
+    notes: {
+      save: async (send) => {
+        saves.push(send);
+        if (saveOverride) return saveOverride(send);
+        if (send.text === "") {
+          held.delete(send.uid);
+          return { ok: true, note: null };
+        }
+        const savedNote: Note = {
+          uid: send.uid,
+          who: DIARY_OWNER_AUTHOR,
+          day: "2026-11-24",
+          at: send.at ?? "2026-11-24T10:00:00.000Z",
+          text: send.text,
+          created: send.at ?? "",
+          updated: send.at ?? "",
+        };
+        held.set(send.uid, savedNote);
+        return { ok: true, note: savedNote };
+      },
+      list: async () => {
+        listCount += 1;
+        if (listOverride) return listOverride();
+        return { notes: [...held.values()].sort((a, b) => (a.at < b.at ? 1 : -1)) };
+      },
+    },
+    storage,
+    newId: () => `uid-${++ids}`,
+    now: () => new Date("2026-11-24T10:00:00.000Z"),
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  });
+
+  return {
+    assistantEntry,
+    held,
+    saves,
+    timers,
+    store,
+    getListCount: () => listCount,
+    setSaveOverride: (next: ((send: NoteSave) => Promise<NoteSaved>) | null) => {
+      saveOverride = next;
+    },
+    setListOverride: (next: (() => Promise<NotesPage>) | null) => {
+      listOverride = next;
+    },
+  };
+}
+
+describe("offline persistent createDiaryStore", () => {
+  it("classifies HTTP errors via outcomeOf and isOlderServer", () => {
+    for (const status of [400, 403, 413, 422]) {
+      expect(outcomeOf(new FakeHttpError(status, "No")).kind, `${status}`).toBe("refused");
+    }
+    for (const status of [0, 401, 408, 429, 500, 503]) {
+      expect(outcomeOf(new FakeHttpError(status, "Later")), `${status}`).toEqual({ kind: "later", older: false });
+    }
+    expect(outcomeOf(new FakeHttpError(200, "Refused"))).toEqual({ kind: "refused", why: "Refused" });
+    expect(outcomeOf(new FakeHttpError(400, ""))).toEqual({ kind: "refused", why: "HTTP 400" });
+    expect(outcomeOf(new Error("aborted"))).toEqual({ kind: "later", older: false });
+    expect(outcomeOf(new FakeHttpError(404, "not found"))).toEqual({ kind: "later", older: true });
+    expect(isOlderServer(new FakeHttpError(404, "not found"))).toBe(true);
+    expect(isOlderServer(new FakeHttpError(500, "down"))).toBe(false);
+  });
+
+  it("saves optimistically, replays outbox, retries unreachable sends on RETRY_MS, and handles refusals and 404 older servers", async () => {
+    const t = setupOfflineDiary();
+    expect(t.store.getState().save("  Buy the part  ")).toBe(true);
+    expect(shownDiaryNotes(t.store.getState().book)[0]).toMatchObject({
+      uid: "uid-1",
+      text: "Buy the part",
+      at: "2026-11-24T10:00:00.000Z",
+    });
+    const page = await t.store.getState().sync();
+    expect(page.notes.map((n) => n.uid)).toEqual([t.assistantEntry.uid, "uid-1"]);
+    expect(hasUnsent(t.store.getState().book)).toBe(false);
+    expect(t.timers.waiting.size).toBe(0);
+
+    // Unreachable save keeps outbox, skips GET, and schedules retry timer.
+    t.setSaveOverride(() => Promise.reject(new FakeHttpError(0, "Network request failed")));
+    t.store.getState().save("Offline thought");
+    const listBefore = t.getListCount();
+    await expect(t.store.getState().sync()).rejects.toMatchObject({ status: 0 });
+    expect(isUnsent(t.store.getState().book, "uid-2")).toBe(true);
+    expect(t.getListCount()).toBe(listBefore);
+    expect([...t.timers.waiting.values()].map((w) => w.ms)).toEqual([RETRY_MS]);
+
+    t.setSaveOverride(null);
+    t.timers.fire();
+    await t.store.getState().sync();
+    expect(hasUnsent(t.store.getState().book)).toBe(false);
+    expect(t.held.get("uid-2")?.text).toBe("Offline thought");
+
+    // Permanent 400 refusal preserves text and problem until edited.
+    t.setSaveOverride(() => Promise.reject(new FakeHttpError(400, "That note can't be saved")));
+    t.store.getState().save("Keep these words");
+    await t.store.getState().sync();
+    expect(noteOf(t.store.getState().book, "uid-3")?.text).toBe("Keep these words");
+    expect(refusal(t.store.getState().book, "uid-3")).toBe("That note can't be saved");
+    expect(t.store.getState().problem).toBe("A note wasn't saved: That note can't be saved");
+
+    t.setSaveOverride(null);
+    t.store.getState().save("Fewer words", "uid-3");
+    expect(t.store.getState().problem).toBeNull();
+    await t.store.getState().sync();
+    expect(t.held.get("uid-3")?.text).toBe("Fewer words");
+
+    // Older server 404 keeps notes in outbox and marks older=true.
+    t.setSaveOverride(() => Promise.reject(new FakeHttpError(404, "not found")));
+    t.setListOverride(() => Promise.reject(new FakeHttpError(404, "not found")));
+    t.store.getState().save("Written on older code");
+    await expect(t.store.getState().sync()).rejects.toMatchObject({ status: 404 });
+    expect(t.store.getState().older).toBe(true);
+    expect(isUnsent(t.store.getState().book, "uid-5")).toBe(true);
+  });
+
+  it("handles server 500 partial read, deletes, edit-while-sending, assistant immutability, limit guard, and forgetServer", async () => {
+    const t = setupOfflineDiary();
+    t.setSaveOverride(() => Promise.reject(new FakeHttpError(500, "busy")));
+    t.store.getState().save("Try later");
+    const page = await t.store.getState().sync();
+    expect(page.notes.map((n) => n.uid)).toEqual([t.assistantEntry.uid]);
+    expect(isUnsent(t.store.getState().book, "uid-1")).toBe(true);
+
+    // Edit while sending queues a second pass automatically.
+    t.setSaveOverride(null);
+    const firstPass = t.store.getState().sync();
+    t.store.getState().save("Try later, edited", "uid-1");
+    await firstPass;
+    expect(t.held.get("uid-1")?.text).toBe("Try later, edited");
+    expect(hasUnsent(t.store.getState().book)).toBe(false);
+
+    // Remove deletes locally and on server.
+    t.store.getState().remove("uid-1");
+    expect(noteOf(t.store.getState().book, "uid-1")).toBeUndefined();
+    await t.store.getState().sync();
+    expect(t.held.has("uid-1")).toBe(false);
+
+    // Assistant note and oversized notes are rejected.
+    expect(t.store.getState().save("Mine now", t.assistantEntry.uid)).toBe(false);
+    expect(t.store.getState().save("x".repeat(MAX_NOTE_LEN + 1))).toBe(false);
+
+    // forgetServer drops server copy while keeping unsent notes and draft.
+    t.setSaveOverride(() => Promise.reject(new FakeHttpError(503, "down")));
+    t.store.getState().save("Mine");
+    t.store.getState().keepDraft("Half");
+    t.store.getState().forgetServer();
+    expect(t.store.getState().book.notes).toEqual([]);
+    expect(shownDiaryNotes(t.store.getState().book).map((n) => n.text)).toEqual(["Mine"]);
+    expect(t.store.getState().book.draft).toBe("Half");
+  });
+
+  it("persists book across sync/async storages, mirrors outbox diffs, and adapts HostStorage", async () => {
+    const storage = makeMemoryPersistStorage();
+    const first = setupOfflineDiary(storage);
+    first.setSaveOverride(() => Promise.reject(new FakeHttpError(503, "down")));
+    first.store.getState().save("Offline");
+    first.store.getState().keepDraft("Half a tho");
+    expect(storage.saved.get(DIARY_OFFLINE_STORAGE_KEY)).toContain("Half a tho");
+
+    const upserts: string[] = [];
+    const removes: string[] = [];
+    const asyncStorage = makeAsyncPersistStorage(new Map(storage.saved));
+    const rehydrated = createDiaryStore({
+      notes: {
+        list: () => Promise.resolve({ notes: [] }),
+        save: (send) =>
+          Promise.resolve({
+            ok: true,
+            note: {
+              uid: send.uid,
+              who: DIARY_OWNER_AUTHOR,
+              day: "2026-11-24",
+              at: send.at ?? "",
+              text: send.text,
+              created: "",
+              updated: "",
+            },
+          }),
+      },
+      storage: asyncStorage,
+      newId: () => "uid-new",
+      setTimer: () => 0,
+      clearTimer: () => undefined,
+      onOutboxUpsert: (note) => upserts.push(`${note.uid}:${note.text}`),
+      onOutboxRemove: (uid) => removes.push(uid),
+    });
+
+    const finished = vi.fn();
+    rehydrated.persist.onFinishHydration(finished);
+    await rehydrated.persist.rehydrate();
+    expect(finished).toHaveBeenCalled();
+    expect(rehydrated.persist.hasHydrated()).toBe(true);
+    expect(rehydrated.getState().book.draft).toBe("Half a tho");
+    expect(upserts).toContain("uid-1:Offline");
+
+    await rehydrated.getState().sync();
+    expect(removes).toContain("uid-1");
+
+    // Partial legacy persisted state fills missing fields with defaults.
+    const hostStorage = createMemoryHostStorage();
+    const adapted = adaptHostStorageToDiaryPersistStorage(hostStorage);
+    adapted.setItem(DIARY_OFFLINE_STORAGE_KEY, JSON.stringify({ state: { book: { draft: "Old" } }, version: 1 }));
+    const fromHost = setupOfflineDiary(adapted);
+    await fromHost.store.persist.rehydrate();
+    expect(fromHost.store.getState().book).toEqual({ notes: [], outbox: {}, draft: "Old", refused: {} });
   });
 });

@@ -24,6 +24,7 @@ tracing = { workspace = true }
 utoipa = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

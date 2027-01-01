@@ -1,5 +1,7 @@
 /** Canonical identifier for the Dark Room client extension. */
 export const DARK_PLUGIN_ID = "dark";
+/** Canonical lazy activation events for the Dark Room Desktop extension. */
+export const DARK_DESKTOP_ACTIVATION_EVENTS = ["onEvent:dark.*"];
 const DEFAULT_DARK_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events"];
 const DEFAULT_DARK_ACTIVATION_EVENTS = ["onSlot:sidebar_section", "onEvent:dark.updated"];
 const BASE_DARK_MANIFEST = {
@@ -26,4 +28,15 @@ export function createDarkManifest(overrides) {
         defaultEnabled: overrides?.defaultEnabled ?? BASE_DARK_MANIFEST.defaultEnabled,
         activationEvents: [...(overrides?.activationEvents ?? DEFAULT_DARK_ACTIVATION_EVENTS)],
     };
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-dark`. */
+export function createDarkDesktopManifest(overrides) {
+    return createDarkManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        capabilities: ["lifecycle", "services", "events"],
+        activationEvents: DARK_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

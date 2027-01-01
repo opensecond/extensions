@@ -1,4 +1,16 @@
-export { DIARY_PLUGIN_ID, DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, createDiaryManifest } from "./manifest.js";
+export {
+  DIARY_DESKTOP_ACTIVATION_EVENTS,
+  DIARY_DESKTOP_ROUTES,
+  DIARY_DESKTOP_ROUTE_IDS,
+  DIARY_PAGE_ROUTE_ID,
+  DIARY_PLUGIN_ID,
+  DIARY_QUICK_NOTE_ROUTE_ID,
+  DIARY_ROUTE_ID,
+  QUICK_NOTE_ROUTE_ID,
+  createDiaryDesktopManifest,
+  createDiaryManifest,
+  type DiaryDesktopRouteId,
+} from "./manifest.js";
 export { createDiaryClient, type DiaryClient } from "./api.js";
 export {
   DEMO_NOTES,
@@ -82,13 +94,27 @@ export {
 } from "./model.js";
 export {
   DIARY_LIVE_STORAGE_KEY,
+  DIARY_OFFLINE_STORAGE_KEY,
   DIARY_PREVIEW_STORAGE_KEY,
+  RETRY_MS,
+  adaptHostStorageToDiaryPersistStorage,
   createDiaryBookStorage,
   createDiaryNotesStore,
+  createDiaryStore,
   isOlderDiaryServerError,
+  isOlderServer,
+  outcomeOf,
   type DiaryBookStorage,
+  type DiaryDeps,
   type DiaryNotesSnapshot,
   type DiaryNotesStore,
+  type DiaryNotesTransport,
+  type DiaryPersistApi,
+  type DiaryPersistStorage,
+  type DiarySendOutcome,
+  type DiaryState,
+  type DiaryStore,
+  type Outcome,
 } from "./store.js";
 export {
   createDiaryExtension,

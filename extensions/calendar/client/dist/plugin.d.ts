@@ -1,5 +1,5 @@
 import type { ClientPlugin, ClientPluginHooks, ClientPluginManifest } from "@opensecond/client-kernel";
-import { CALENDAR_ROUTE_ID } from "./manifest.js";
+import { CALENDAR_PAGE_ROUTE_ID, CALENDAR_ROUTE_ID } from "./manifest.js";
 import { type CalendarStore } from "./store.js";
 /** Lazy UI slot loader contributed by a host shell to the Calendar extension. */
 export interface CalendarExtensionSlotRegistration<TComponent = unknown> {
@@ -13,6 +13,12 @@ export interface CalendarExtensionRouteLoaders<TRoute = unknown> {
     readonly [CALENDAR_ROUTE_ID]?: () => Promise<{
         default: TRoute;
     }>;
+    readonly [CALENDAR_PAGE_ROUTE_ID]?: () => Promise<{
+        default: TRoute;
+    }>;
+    readonly [routeId: string]: (() => Promise<{
+        default: TRoute;
+    }>) | undefined;
 }
 /** Platform-specific adapters injected when constructing the Calendar [`ClientPlugin`]. */
 export interface CalendarExtensionAdapters<TSlot = unknown, TRoute = unknown> {

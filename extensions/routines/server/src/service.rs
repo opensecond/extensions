@@ -124,6 +124,15 @@ impl RoutineService {
         self.storage.set_switch(key.to_owned(), on).await
     }
 
+    /// Reads a named boolean standing-wake switch setting, if previously saved.
+    ///
+    /// # Errors
+    ///
+    /// [`RoutineStorageError`] when reading fails.
+    pub async fn switch_key(&self, key: &str) -> Result<Option<bool>, RoutineStorageError> {
+        self.storage.get_switch(key).await
+    }
+
     /// Whether it is quiet hours right now. Unset or unparseable times return `false`.
     ///
     /// # Errors

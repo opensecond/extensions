@@ -1,4 +1,10 @@
-export { BRIEFINGS_PLUGIN_ID, createBriefingsManifest } from "./manifest.js";
+export {
+  BRIEFINGS_DESKTOP_ACTIVATION_EVENTS,
+  BRIEFINGS_DESKTOP_UI_SLOTS,
+  BRIEFINGS_PLUGIN_ID,
+  createBriefingsDesktopManifest,
+  createBriefingsManifest,
+} from "./manifest.js";
 export { createBriefingsClient, type BriefingsClient } from "./api.js";
 export {
   countBriefingsPendingReviews,
@@ -16,6 +22,7 @@ export {
   buildBriefingsSettingsView,
   buildBriefingsSidebarView,
   createBriefingsDeclarativeViewProvider,
+  mapBriefingsSidebarNodeTestId,
   type BriefingsDeclarativeViewProviderOptions,
   type BriefingsViewActionId,
   type BriefingsViewState,

@@ -1,5 +1,5 @@
 import type { ClientPlugin, ClientPluginHooks, ClientPluginManifest } from "@opensecond/client-kernel";
-import { CALENDAR_ROUTE_ID, createCalendarManifest } from "./manifest.js";
+import { CALENDAR_PAGE_ROUTE_ID, CALENDAR_ROUTE_ID, createCalendarManifest } from "./manifest.js";
 import { createCalendarStore, type CalendarStore } from "./store.js";
 
 /** Lazy UI slot loader contributed by a host shell to the Calendar extension. */
@@ -11,6 +11,8 @@ export interface CalendarExtensionSlotRegistration<TComponent = unknown> {
 /** Optional lazy route loaders contributed by a host shell to the Calendar extension. */
 export interface CalendarExtensionRouteLoaders<TRoute = unknown> {
   readonly [CALENDAR_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [CALENDAR_PAGE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [routeId: string]: (() => Promise<{ default: TRoute }>) | undefined;
 }
 
 /** Platform-specific adapters injected when constructing the Calendar [`ClientPlugin`]. */
@@ -72,9 +74,11 @@ export function createCalendarExtension<TSlot = unknown, TRoute = unknown>(
           ctx.unregisterSlot(slot.slotId);
         });
       }
-      const routeLoader = adapters?.routeLoaders?.[CALENDAR_ROUTE_ID];
-      if (routeLoader && manifest.routes?.some((route) => route.routeId === CALENDAR_ROUTE_ID)) {
-        ctx.addDisposable(ctx.registerRoute(CALENDAR_ROUTE_ID, routeLoader));
+      for (const route of manifest.routes ?? []) {
+        const routeLoader = adapters?.routeLoaders?.[route.routeId];
+        if (routeLoader) {
+          ctx.addDisposable(ctx.registerRoute(route.routeId, routeLoader));
+        }
       }
     },
   };

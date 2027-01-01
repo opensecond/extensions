@@ -85,6 +85,25 @@ impl NoteService {
         self.storage.list(from, to).await
     }
 
+    /// Returns a single note by `uid`, if present.
+    ///
+    /// # Errors
+    ///
+    /// [`NoteStorageError`] when the backing store fails.
+    pub async fn get(&self, uid: &str) -> Result<Option<Note>, NoteStorageError> {
+        self.storage.get(uid).await
+    }
+
+    /// Returns a compact watermark (`"<count> @ <max_updated_ms>"`) that changes whenever a note
+    /// is written or deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`NoteStorageError`] when the backing store fails.
+    pub async fn stamp(&self) -> Result<String, NoteStorageError> {
+        self.storage.stamp().await
+    }
+
     /// Saves a new note or updates an existing one by `uid`; an empty `text` deletes it.
     ///
     /// # Errors

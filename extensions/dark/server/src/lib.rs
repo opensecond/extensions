@@ -9,10 +9,12 @@ pub mod orchestration;
 pub mod room;
 mod routes;
 mod service;
+pub mod sqlite_store;
 mod store;
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
@@ -27,6 +29,7 @@ use crate::dto::DarkConfigView;
 pub use crate::host::{DarkLineRecord, DarkLineStore, DarkStoreError, DarkStoreOpener};
 pub use crate::room::{DarkError, DarkModels, DarkService};
 use crate::service::DarkPluginService;
+pub use crate::sqlite_store::{DARK_FILE, SqliteDarkStore, SqliteDarkStoreOpener};
 
 /// Canonical plugin identifier for Dark Room (`plugin_dark_*` tables, `/api/plugins/dark/*` routes).
 pub const DARK_PLUGIN_ID: &str = "dark";
@@ -107,6 +110,20 @@ impl DarkPlugin {
         let room = DarkService::with_policy(opener, clock, models, stopping, self.service.clone());
         drop(self.room.set(room.clone()));
         room
+    }
+
+    /// Constructs and binds a [`DarkService`] backed by an isolated `dark.db` inside `folder`,
+    /// wired directly to this plugin's policy service.
+    #[must_use]
+    pub fn build_sqlite_service(
+        &self,
+        folder: &Path,
+        clock: Arc<dyn Clock>,
+        models: DarkModels,
+        stopping: CancellationToken,
+    ) -> DarkService {
+        let opener: Arc<dyn DarkStoreOpener> = Arc::new(SqliteDarkStoreOpener::in_folder(folder));
+        self.build_service(opener, clock, models, stopping)
     }
 
     /// Binds an externally constructed [`DarkService`].

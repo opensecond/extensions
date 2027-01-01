@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
@@ -160,6 +160,179 @@ impl CalendarStorage for MemoryCalendarStorage {
         Box::pin(async move {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             guard.activity.push(note);
+            Ok(())
+        })
+    }
+}
+
+/// Optional host sink receiving short human-readable activity log lines from calendar mutations.
+pub trait CalendarActivitySink: fmt::Debug + Send + Sync {
+    /// Records one activity log line.
+    fn note(&self, text: String) -> BoxFuture<'_, Result<(), CalendarStorageError>>;
+}
+
+/// Plugin-isolated SQLite [`CalendarStorage`] backed by `plugin_calendar_days` and plugin
+/// settings over [`PluginStoreHandle`].
+#[derive(Clone, Debug)]
+pub struct PluginCalendarStorage {
+    store: PluginStoreHandle,
+    activity: Arc<RwLock<Option<Arc<dyn CalendarActivitySink>>>>,
+}
+
+impl PluginCalendarStorage {
+    /// Creates a plugin-scoped calendar store over `store`.
+    #[must_use]
+    pub fn new(store: PluginStoreHandle) -> Self {
+        Self {
+            store,
+            activity: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    /// Attaches an optional host activity log sink.
+    #[must_use]
+    pub fn with_activity(self, sink: Arc<dyn CalendarActivitySink>) -> Self {
+        self.set_activity(sink);
+        self
+    }
+
+    /// Binds or replaces the optional host activity log sink.
+    pub fn set_activity(&self, sink: Arc<dyn CalendarActivitySink>) {
+        *self
+            .activity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(sink);
+    }
+
+    /// Replaces cached events for `days` with `rows` seen at `at`. Each day in `days` loses any
+    /// prior rows and receives all entries in `rows` matching that day; rows whose day is not in
+    /// `days` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// [`CalendarStorageError`] when deleting or inserting rows fails.
+    pub async fn replace(
+        &self,
+        days: &[String],
+        rows: Vec<DayEventRecord>,
+        at: Timestamp,
+    ) -> Result<(), CalendarStorageError> {
+        if days.is_empty() {
+            return Ok(());
+        }
+        for day in days {
+            let _ = self
+                .store
+                .execute(
+                    "DELETE FROM plugin_calendar_days WHERE day = ?",
+                    vec![SqlParam::Text(day.clone())],
+                )
+                .await
+                .map_err(|err| CalendarStorageError(err.to_string()))?;
+        }
+        let seen_ms = at.as_millisecond();
+        for row in rows.into_iter().filter(|r| days.contains(&r.day)) {
+            let _ = self
+                .store
+                .execute(
+                    "INSERT OR REPLACE INTO plugin_calendar_days (day, id, event, seen) \
+                     VALUES (?, ?, ?, ?)",
+                    vec![
+                        SqlParam::Text(row.day),
+                        SqlParam::Text(row.id),
+                        SqlParam::Text(row.event),
+                        SqlParam::Integer(seen_ms),
+                    ],
+                )
+                .await
+                .map_err(|err| CalendarStorageError(err.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Returns stored event JSON strings for days within `from..=to`, ordered by day ascending.
+    ///
+    /// # Errors
+    ///
+    /// [`CalendarStorageError`] when querying rows fails.
+    pub async fn between(&self, from: &str, to: &str) -> Result<Vec<String>, CalendarStorageError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT event FROM plugin_calendar_days \
+                 WHERE day >= ? AND day <= ? \
+                 ORDER BY day ASC",
+                vec![
+                    SqlParam::Text(from.to_owned()),
+                    SqlParam::Text(to.to_owned()),
+                ],
+            )
+            .await
+            .map_err(|err| CalendarStorageError(err.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| row.get("event").and_then(Value::as_str).map(str::to_owned))
+            .collect())
+    }
+}
+
+impl CalendarStorage for PluginCalendarStorage {
+    fn between(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> BoxFuture<'_, Result<Vec<String>, CalendarStorageError>> {
+        let from = from.to_owned();
+        let to = to.to_owned();
+        Box::pin(async move { Self::between(self, &from, &to).await })
+    }
+
+    fn replace_days(
+        &self,
+        days: Vec<String>,
+        rows: Vec<DayEventRecord>,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), CalendarStorageError>> {
+        Box::pin(async move { Self::replace(self, &days, rows, at).await })
+    }
+
+    fn get_setting_json(
+        &self,
+        key: &str,
+    ) -> BoxFuture<'_, Result<Option<Value>, CalendarStorageError>> {
+        let key = key.to_owned();
+        Box::pin(async move {
+            self.store
+                .get_setting(&key)
+                .await
+                .map_err(|err| CalendarStorageError(err.to_string()))
+        })
+    }
+
+    fn set_setting_json(
+        &self,
+        key: &str,
+        value: Value,
+    ) -> BoxFuture<'_, Result<(), CalendarStorageError>> {
+        let key = key.to_owned();
+        Box::pin(async move {
+            self.store
+                .set_setting(&key, value)
+                .await
+                .map_err(|err| CalendarStorageError(err.to_string()))
+        })
+    }
+
+    fn record_activity(&self, note: String) -> BoxFuture<'_, Result<(), CalendarStorageError>> {
+        Box::pin(async move {
+            let sink = self
+                .activity
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(sink) = sink {
+                sink.note(note).await?;
+            }
             Ok(())
         })
     }
