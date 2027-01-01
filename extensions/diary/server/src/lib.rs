@@ -27,7 +27,8 @@ use crate::storage::NotesTelemetryStore;
 
 pub use crate::service::{NOTES_SEEN_KEY, NoteError, NoteService, note_to_api};
 pub use crate::storage::{
-    MemoryNoteStorage, NoNoteRecall, NoteRecallBridge, NoteStorage, NoteStorageError, OwnerNoteSave,
+    MemoryNoteStorage, NoNoteRecall, NoteRecallBridge, NoteStorage, NoteStorageError,
+    OwnerNoteSave, PluginNoteStorage,
 };
 
 /// Canonical plugin identifier for Notes & Diary.
@@ -42,10 +43,16 @@ const NOTES_CAPABILITIES: &[Capability] = &[
 
 const NOTES_HOOKS: &[HookKind] = &[];
 
-const NOTES_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("notes_tables"),
-}];
+const NOTES_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("notes_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("notes_storage"),
+    },
+];
 
 const NOTES_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SidebarSection,
@@ -76,6 +83,7 @@ pub const NOTES_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_notes_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_notes_storage.sql");
 
 #[derive(Debug, Default)]
 struct NotesPluginInner {
@@ -119,6 +127,11 @@ impl NotesPluginState {
         if let Ok(store) = ctx.plugin_store() {
             let telemetry_store = NotesTelemetryStore::new(store.clone());
             let events = ctx.event_publisher().ok().cloned();
+            if self.inner.service.get().is_none() {
+                let storage = Arc::new(PluginNoteStorage::new(store.clone()));
+                let service = NoteService::new(storage, ctx.clock_arc(), ctx.time_zone().clone());
+                drop(self.inner.service.set(service));
+            }
             if let Some(service) = self.inner.service.get() {
                 service.attach_telemetry(telemetry_store.clone(), events.clone());
             }
@@ -172,7 +185,10 @@ impl OpenSecondPlugin for NotesPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration::named(1, "notes_tables", MIGRATION_0001)]
+        vec![
+            PluginMigration::named(1, "notes_tables", MIGRATION_0001),
+            PluginMigration::named(2, "notes_storage", MIGRATION_0002),
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -205,10 +221,12 @@ impl OpenSecondPlugin for NotesPlugin {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    use jiff::tz::TimeZone;
+    use jiff::{SignedDuration, Timestamp, tz::TimeZone};
     use opensecond_core::ManualClock;
+    use opensecond_core::memory::notes::{NoteAuthor, assistant_uid};
     use opensecond_plugin_sdk::{
         PluginHealthStatus, PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow,
         is_valid_plugin_id,
@@ -217,9 +235,71 @@ mod tests {
 
     use super::*;
 
+    #[derive(Clone, Debug)]
+    struct EntryRow {
+        id: i64,
+        uid: String,
+        who: String,
+        day: String,
+        at: i64,
+        text: String,
+        created: i64,
+        updated: i64,
+    }
+
+    impl EntryRow {
+        fn to_sql_row(&self) -> SqlRow {
+            [
+                ("uid".to_owned(), Value::String(self.uid.clone())),
+                ("who".to_owned(), Value::String(self.who.clone())),
+                ("day".to_owned(), Value::String(self.day.clone())),
+                ("at".to_owned(), Value::from(self.at)),
+                ("text".to_owned(), Value::String(self.text.clone())),
+                ("created".to_owned(), Value::from(self.created)),
+                ("updated".to_owned(), Value::from(self.updated)),
+            ]
+            .into_iter()
+            .collect()
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct MockState {
+        activity: Vec<SqlRow>,
+        entries: Vec<EntryRow>,
+        next_id: i64,
+        kv: BTreeMap<String, String>,
+    }
+
     #[derive(Debug, Default)]
     struct MockStore {
-        rows: Mutex<Vec<SqlRow>>,
+        state: Mutex<MockState>,
+    }
+
+    fn text_param(params: &[SqlParam], idx: usize) -> String {
+        match params.get(idx) {
+            Some(SqlParam::Text(s)) => s.clone(),
+            other => panic!("expected Text param at {idx}, got {other:?}"),
+        }
+    }
+
+    fn int_param(params: &[SqlParam], idx: usize) -> i64 {
+        match params.get(idx) {
+            Some(SqlParam::Integer(v)) => *v,
+            other => panic!("expected Integer param at {idx}, got {other:?}"),
+        }
+    }
+
+    fn assert_notes_sql(sql: &str) {
+        let upper = sql.to_ascii_uppercase();
+        assert!(
+            !upper.contains("ON CONFLICT"),
+            "forbidden ON CONFLICT in notes SQL: {sql}"
+        );
+        assert!(
+            sql.contains("plugin_notes_"),
+            "notes SQL missing plugin_notes_ prefix: {sql}"
+        );
     }
 
     impl PluginStorageBackend for MockStore {
@@ -241,38 +321,167 @@ mod tests {
             params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<u64, PluginError>> {
             Box::pin(async move {
-                let mut rows = self.rows.lock().unwrap();
-                if sql.starts_with("INSERT") {
-                    let id = match params.first() {
-                        Some(SqlParam::Text(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                    rows.push(
-                        [("entry_id".to_owned(), Value::String(id))]
-                            .into_iter()
-                            .collect(),
-                    );
+                assert_notes_sql(sql);
+                let mut state = self.state.lock().unwrap();
+                if sql.contains("plugin_notes_activity") {
+                    if sql.starts_with("INSERT") {
+                        let id = text_param(&params, 0);
+                        state.activity.push(
+                            [("entry_id".to_owned(), Value::String(id))]
+                                .into_iter()
+                                .collect(),
+                        );
+                    }
+                    return Ok(1);
                 }
-                Ok(1)
+                if sql.contains("plugin_notes_kv") && sql.starts_with("INSERT") {
+                    let key = text_param(&params, 0);
+                    let value = text_param(&params, 1);
+                    state.kv.insert(key, value);
+                    return Ok(1);
+                }
+                if sql.contains("plugin_notes_entries") {
+                    if sql.starts_with("INSERT") {
+                        state.next_id += 1;
+                        let id = state.next_id;
+                        state.entries.push(EntryRow {
+                            id,
+                            uid: text_param(&params, 0),
+                            who: text_param(&params, 1),
+                            day: text_param(&params, 2),
+                            at: int_param(&params, 3),
+                            text: text_param(&params, 4),
+                            created: int_param(&params, 5),
+                            updated: int_param(&params, 6),
+                        });
+                        return Ok(1);
+                    }
+                    if sql.starts_with("UPDATE") {
+                        let text = text_param(&params, 0);
+                        let updated = int_param(&params, 1);
+                        let uid = text_param(&params, 2);
+                        let who = params.get(3).and_then(|p| match p {
+                            SqlParam::Text(s) => Some(s.as_str()),
+                            _ => None,
+                        });
+                        let mut changed = 0;
+                        for row in &mut state.entries {
+                            if row.uid == uid && who.is_none_or(|w| row.who == w) {
+                                row.text.clone_from(&text);
+                                row.updated = updated;
+                                changed += 1;
+                            }
+                        }
+                        return Ok(changed);
+                    }
+                    if sql.starts_with("DELETE") {
+                        let uid = text_param(&params, 0);
+                        let who = text_param(&params, 1);
+                        let before = state.entries.len();
+                        state
+                            .entries
+                            .retain(|row| !(row.uid == uid && row.who == who));
+                        return Ok(u64::try_from(before - state.entries.len()).unwrap_or(0));
+                    }
+                }
+                Ok(0)
             })
         }
 
         fn query<'a>(
             &'a self,
             sql: &'a str,
-            _params: Vec<SqlParam>,
+            params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
             Box::pin(async move {
-                let rows = self.rows.lock().unwrap();
-                if sql.contains("COUNT(*)") {
-                    return Ok(vec![
-                        [(
-                            "cnt".to_owned(),
-                            Value::from(i64::try_from(rows.len()).unwrap_or(0)),
-                        )]
-                        .into_iter()
-                        .collect(),
-                    ]);
+                assert_notes_sql(sql);
+                let state = self.state.lock().unwrap();
+                if sql.contains("plugin_notes_activity") {
+                    if sql.contains("COUNT(*)") {
+                        return Ok(vec![
+                            [(
+                                "cnt".to_owned(),
+                                Value::from(i64::try_from(state.activity.len()).unwrap_or(0)),
+                            )]
+                            .into_iter()
+                            .collect(),
+                        ]);
+                    }
+                    return Ok(Vec::new());
+                }
+                if sql.contains("plugin_notes_kv") {
+                    let key = text_param(&params, 0);
+                    return Ok(state.kv.get(&key).map_or_default(|val| {
+                        vec![
+                            [("value".to_owned(), Value::String(val.clone()))]
+                                .into_iter()
+                                .collect(),
+                        ]
+                    }));
+                }
+                if sql.contains("plugin_notes_entries") {
+                    if sql.contains("COUNT(*)") {
+                        let cnt = i64::try_from(state.entries.len()).unwrap_or(0);
+                        let last = state
+                            .entries
+                            .iter()
+                            .map(|row| row.updated)
+                            .max()
+                            .unwrap_or(0);
+                        return Ok(vec![
+                            [
+                                ("cnt".to_owned(), Value::from(cnt)),
+                                ("last_updated".to_owned(), Value::from(last)),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        ]);
+                    }
+                    if sql.contains("WHERE uid = ?") {
+                        let uid = text_param(&params, 0);
+                        return Ok(state
+                            .entries
+                            .iter()
+                            .find(|row| row.uid == uid)
+                            .map_or_default(|row| vec![row.to_sql_row()]));
+                    }
+                    if sql.contains("WHERE who = ?") {
+                        let who = text_param(&params, 0);
+                        let after = params.get(1).and_then(|p| match p {
+                            SqlParam::Integer(v) => Some(*v),
+                            _ => None,
+                        });
+                        let mut matched: Vec<&EntryRow> = state
+                            .entries
+                            .iter()
+                            .filter(|row| row.who == who && after.is_none_or(|ts| row.updated > ts))
+                            .collect();
+                        matched.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+                        return Ok(matched.into_iter().map(EntryRow::to_sql_row).collect());
+                    }
+                    let mut p_idx = 0;
+                    let from = if sql.contains("day >= ?") {
+                        let v = text_param(&params, p_idx);
+                        p_idx += 1;
+                        Some(v)
+                    } else {
+                        None
+                    };
+                    let to = if sql.contains("day <= ?") {
+                        Some(text_param(&params, p_idx))
+                    } else {
+                        None
+                    };
+                    let mut matched: Vec<&EntryRow> = state
+                        .entries
+                        .iter()
+                        .filter(|row| {
+                            from.as_deref().is_none_or(|f| row.day.as_str() >= f)
+                                && to.as_deref().is_none_or(|t| row.day.as_str() <= t)
+                        })
+                        .collect();
+                    matched.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
+                    return Ok(matched.into_iter().map(EntryRow::to_sql_row).collect());
                 }
                 Ok(Vec::new())
             })
@@ -306,9 +515,12 @@ mod tests {
         assert_eq!(manifest.id, NOTES_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some(paths::NOTES));
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.migrations().len(), 2);
         assert!(MIGRATION_0001.contains("plugin_notes_activity"));
         assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        assert!(MIGRATION_0002.contains("plugin_notes_entries"));
+        assert!(MIGRATION_0002.contains("plugin_notes_kv"));
+        assert!(!MIGRATION_0002.contains("ON CONFLICT"));
         assert!(!plugin.register_routes(PluginRouter::new()).is_empty());
 
         let mut registrar = PluginToolRegistrar::new(manifest);
@@ -342,5 +554,192 @@ mod tests {
         svc.save("note-0001", "Quick note", None).await.unwrap();
         let telemetry = NotesTelemetryStore::new(ctx.plugin_store().unwrap().clone());
         assert_eq!(telemetry.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn plugin_note_storage_owner_crud_and_stamp() {
+        let storage =
+            PluginNoteStorage::new(PluginStoreHandle::new(Arc::new(MockStore::default())));
+        assert_eq!(storage.stamp().await.unwrap(), "0 @ 0");
+
+        let t1: Timestamp = "2026-10-20T09:00:00Z".parse().unwrap();
+        let t2: Timestamp = "2026-10-21T10:00:00Z".parse().unwrap();
+
+        let saved = storage
+            .save_owners(
+                OwnerNoteSave {
+                    uid: "note-a".to_owned(),
+                    text: "First thought".to_owned(),
+                    at: t1,
+                    day: "2026-10-20".to_owned(),
+                },
+                t1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.who, NoteAuthor::Owner);
+        assert_eq!(saved.created, t1);
+        assert_eq!(
+            storage.stamp().await.unwrap(),
+            format!("1 @ {}", t1.as_millisecond())
+        );
+
+        // Resending identical text changes nothing (preserves updated).
+        let resent = storage
+            .save_owners(
+                OwnerNoteSave {
+                    uid: "note-a".to_owned(),
+                    text: "First thought".to_owned(),
+                    at: t2,
+                    day: "2026-10-21".to_owned(),
+                },
+                t2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(resent.updated, t1);
+
+        // Editing updates text & updated while preserving original at, day, created.
+        let edited = storage
+            .save_owners(
+                OwnerNoteSave {
+                    uid: "note-a".to_owned(),
+                    text: "Edited thought".to_owned(),
+                    at: t2,
+                    day: "2026-10-21".to_owned(),
+                },
+                t2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited.text, "Edited thought");
+        assert_eq!(edited.at, t1);
+        assert_eq!(edited.day, "2026-10-20");
+        assert_eq!(edited.created, t1);
+        assert_eq!(edited.updated, t2);
+        assert_eq!(storage.get("note-a").await.unwrap(), Some(edited));
+
+        storage.delete_owners("note-a").await.unwrap();
+        assert_eq!(storage.get("note-a").await.unwrap(), None);
+        assert_eq!(storage.stamp().await.unwrap(), "0 @ 0");
+    }
+
+    #[tokio::test]
+    async fn plugin_note_storage_assistant_diary_bounds_and_seen_round_trip() {
+        let storage =
+            PluginNoteStorage::new(PluginStoreHandle::new(Arc::new(MockStore::default())));
+        assert_eq!(storage.get_notes_seen().await.unwrap(), None);
+
+        let t1: Timestamp = "2026-10-20T09:00:00Z".parse().unwrap();
+        let t2: Timestamp = "2026-10-21T10:00:00Z".parse().unwrap();
+        let t3: Timestamp = "2026-10-21T11:30:00Z".parse().unwrap();
+
+        storage
+            .save_owners(
+                OwnerNoteSave {
+                    uid: "note-a".to_owned(),
+                    text: "Owner note".to_owned(),
+                    at: t1,
+                    day: "2026-10-20".to_owned(),
+                },
+                t2,
+            )
+            .await
+            .unwrap();
+
+        // Assistant diary entry insert & replace, protected from owner delete/save.
+        let diary1 = storage
+            .write_assistants("2026-10-21".to_owned(), "Calm morning.".to_owned(), t2)
+            .await
+            .unwrap();
+        assert_eq!(diary1.who, NoteAuthor::Assistant);
+        assert_eq!(diary1.uid, assistant_uid("2026-10-21"));
+
+        let diary2 = storage
+            .write_assistants("2026-10-21".to_owned(), "Full day wrap.".to_owned(), t3)
+            .await
+            .unwrap();
+        assert_eq!(diary2.text, "Full day wrap.");
+        assert_eq!(diary2.created, t2);
+        assert_eq!(diary2.at, t2);
+        assert_eq!(diary2.updated, t3);
+
+        let guarded = storage
+            .save_owners(
+                OwnerNoteSave {
+                    uid: diary2.uid.clone(),
+                    text: "Attempted hijack".to_owned(),
+                    at: t3,
+                    day: "2026-10-21".to_owned(),
+                },
+                t3,
+            )
+            .await
+            .unwrap();
+        assert_eq!(guarded.who, NoteAuthor::Assistant);
+        assert_eq!(guarded.text, "Full day wrap.");
+        storage.delete_owners(&diary2.uid).await.unwrap();
+        assert!(storage.get(&diary2.uid).await.unwrap().is_some());
+
+        // List with day bounds, newest first.
+        let all = storage.list(None, None).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].uid, diary2.uid);
+        assert_eq!(all[1].uid, "note-a");
+        let oct20 = storage
+            .list(Some("2026-10-20"), Some("2026-10-20"))
+            .await
+            .unwrap();
+        assert_eq!(oct20.len(), 1);
+        assert_eq!(oct20[0].uid, "note-a");
+
+        // owners_changed_after + seen KV round-trip + stamp reflects max updated.
+        let changed = storage.owners_changed_after(Some(t1)).await.unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].uid, "note-a");
+        assert_eq!(
+            storage.owners_changed_after(Some(t2)).await.unwrap(),
+            Vec::new()
+        );
+
+        let seen_iso = "2026-10-21T10:00:00.000Z".to_owned();
+        storage.set_notes_seen(seen_iso.clone()).await.unwrap();
+        assert_eq!(storage.get_notes_seen().await.unwrap(), Some(seen_iso));
+        assert_eq!(
+            storage.stamp().await.unwrap(),
+            format!("2 @ {}", t3.as_millisecond())
+        );
+    }
+
+    #[tokio::test]
+    async fn init_auto_binds_plugin_note_storage_when_no_external_service_bound() {
+        let plugin = NotesPlugin::new();
+        let clock = Arc::new(ManualClock::new("2026-10-21T10:00:00Z".parse().unwrap()));
+        let store = Arc::new(MockStore::default());
+        let ctx = PluginContext::builder(NOTES_MANIFEST.clone())
+            .with_clock(clock.clone())
+            .with_time_zone(TimeZone::UTC)
+            .with_plugin_store(PluginStoreHandle::new(store))
+            .build();
+
+        plugin.init(&ctx).await.unwrap();
+        let svc = plugin
+            .service()
+            .expect("init must auto-bind NoteService over PluginNoteStorage");
+
+        svc.save("note-auto-1", "Self-contained note", None)
+            .await
+            .unwrap();
+        assert_eq!(svc.list(None, None).await.unwrap().len(), 1);
+        assert!(svc.stamp().await.unwrap().starts_with("1 @ "));
+
+        let fresh = svc.take_new().await.unwrap();
+        assert!(fresh.contains("Self-contained note"));
+        assert_eq!(svc.take_new().await.unwrap(), "");
+
+        clock.advance(SignedDuration::from_mins(5));
+        let diary = svc.write("Auto-wired diary entry.", None).await.unwrap();
+        assert_eq!(diary.day, "2026-10-21");
+        assert_eq!(svc.list(None, None).await.unwrap().len(), 2);
     }
 }

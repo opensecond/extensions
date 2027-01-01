@@ -1,5 +1,16 @@
 /** Canonical identifier for the Briefings client extension. */
 export const BRIEFINGS_PLUGIN_ID = "briefings";
+/** Canonical Desktop UI slot declarations for the Briefings extension. */
+export const BRIEFINGS_DESKTOP_UI_SLOTS = [
+    { slot: "settings_panel", slotId: "briefings-settings", title: "Briefings & Digests", priority: 55 },
+    { slot: "sidebar_section", slotId: "briefings-sidebar", title: "Briefings", priority: 50 },
+];
+/** Canonical lazy activation events for the Briefings Desktop extension. */
+export const BRIEFINGS_DESKTOP_ACTIVATION_EVENTS = [
+    "onSlot:settings_panel",
+    "onSlot:sidebar_section",
+    "onEvent:briefings.*",
+];
 const DEFAULT_BRIEFINGS_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events"];
 const DEFAULT_BRIEFINGS_ACTIVATION_EVENTS = ["onSlot:settings_panel", "onSlot:sidebar_section"];
 const BASE_BRIEFINGS_MANIFEST = {
@@ -26,4 +37,15 @@ export function createBriefingsManifest(overrides) {
         defaultEnabled: overrides?.defaultEnabled ?? BASE_BRIEFINGS_MANIFEST.defaultEnabled,
         activationEvents: [...(overrides?.activationEvents ?? DEFAULT_BRIEFINGS_ACTIVATION_EVENTS)],
     };
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-briefings`. */
+export function createBriefingsDesktopManifest(overrides) {
+    return createBriefingsManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        uiSlots: BRIEFINGS_DESKTOP_UI_SLOTS,
+        activationEvents: BRIEFINGS_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

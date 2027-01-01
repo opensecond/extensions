@@ -1,9 +1,14 @@
 import { createDiaryClient } from "./api.js";
-import { createPreviewDiaryNotes, sortDiaryNotesNewestFirst } from "./model.js";
+import { createPreviewDiaryNotes, emptyDiaryBook, hasUnsent, markDiaryNoteRefused, markDiaryNoteSent, notSaved, saveDiaryNote, setDraft, sortDiaryNotesNewestFirst, takeDiaryNotes, toSend, } from "./model.js";
 /** Storage key used for offline preview Diary books. */
 export const DIARY_PREVIEW_STORAGE_KEY = "opensecond.diary.preview.v1";
 /** Storage key used for live offline-first Diary books. */
 export const DIARY_LIVE_STORAGE_KEY = "opensecond.diary.live.v1";
+/** Storage key used by the persistent offline-first [`DiaryStore`]. */
+export const DIARY_OFFLINE_STORAGE_KEY = "opensecond.diary";
+const DIARY_OFFLINE_STORAGE_VERSION = 1;
+/** How long to wait before sending again what the server could not take. */
+export const RETRY_MS = 30_000;
 const INITIAL_SNAPSHOT = Object.freeze({
     notes: Object.freeze([]),
     loaded: false,
@@ -68,6 +73,311 @@ export function isOlderDiaryServerError(error) {
         return false;
     const status = error.status;
     return status === 404 || status === 405 || status === 501;
+}
+function readHttpStatus(error) {
+    if (typeof error !== "object" || error === null)
+        return null;
+    const status = error.status;
+    return typeof status === "number" && Number.isFinite(status) ? status : null;
+}
+function isUnreachableHttpError(error) {
+    if (typeof error !== "object" || error === null)
+        return false;
+    const record = error;
+    return record.unreachable === true || record.status === 0;
+}
+/** Whether `error` says the server has no diary: a 404 from a server on older code. */
+export const isOlderServer = (error) => readHttpStatus(error) === 404;
+/**
+ * Classifies a failed note save into a permanent refusal or a retryable deferment.
+ * Timeouts, rate limits, and lapsed auth retry later; 404 marks an older server without the diary;
+ * any other 4xx (or an `ok: false` 2xx error) is treated as a permanent refusal.
+ */
+export function outcomeOf(error) {
+    const status = readHttpStatus(error);
+    if (status === null)
+        return { kind: "later", older: false };
+    if (status === 404)
+        return { kind: "later", older: true };
+    const refusal = (status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) || (status >= 200 && status < 300);
+    const rawMessage = error instanceof Error
+        ? error.message
+        : typeof error.message === "string"
+            ? error.message
+            : "";
+    return refusal ? { kind: "refused", why: rawMessage || `HTTP ${status}` } : { kind: "later", older: false };
+}
+/** Adapts a kernel [`HostStorage`] into a [`DiaryPersistStorage`] suitable for [`createDiaryStore`]. */
+export function adaptHostStorageToDiaryPersistStorage(storage) {
+    return {
+        getItem(name) {
+            const value = storage.get(name);
+            if (value === undefined || value === null)
+                return null;
+            return typeof value === "string" ? value : JSON.stringify(value);
+        },
+        setItem(name, value) {
+            storage.set(name, value);
+        },
+        removeItem(name) {
+            storage.remove(name);
+        },
+    };
+}
+function parsePersistedBook(raw) {
+    if (typeof raw !== "string" || raw.length === 0)
+        return null;
+    try {
+        const parsed = JSON.parse(raw);
+        if (!isPlainRecord(parsed))
+            return null;
+        const candidate = isPlainRecord(parsed.state) && isPlainRecord(parsed.state.book)
+            ? parsed.state.book
+            : "notes" in parsed || "outbox" in parsed || "draft" in parsed || "refused" in parsed
+                ? parsed
+                : null;
+        if (!candidate)
+            return null;
+        return {
+            notes: Array.isArray(candidate.notes) ? [...candidate.notes] : [...emptyDiaryBook.notes],
+            outbox: isPlainRecord(candidate.outbox) ? { ...candidate.outbox } : {},
+            refused: isPlainRecord(candidate.refused) ? { ...candidate.refused } : {},
+            draft: typeof candidate.draft === "string" ? candidate.draft : "",
+        };
+    }
+    catch {
+        return null;
+    }
+}
+function isPromiseLike(value) {
+    return typeof value === "object" && value !== null && typeof value.then === "function";
+}
+/**
+ * Creates the offline-first, persistent Diary store backed by injected notes transport and storage adapters.
+ * Pending outbox changes are replayed sequentially (oldest first) with periodic retries, then reconciled
+ * against `GET /api/notes`.
+ */
+export function createDiaryStore(deps) {
+    const now = deps.now ?? (() => new Date());
+    const retryMs = deps.retryMs ?? RETRY_MS;
+    const storageKey = deps.storageKey ?? DIARY_OFFLINE_STORAGE_KEY;
+    const setTimer = deps.setTimer ?? ((run, ms) => setTimeout(run, ms));
+    const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle));
+    let running = null;
+    let again = false;
+    let timer = null;
+    let hydrated = false;
+    const listeners = new Set();
+    const hydrationListeners = new Set();
+    const persistBook = (book) => {
+        try {
+            const payload = JSON.stringify({ state: { book }, version: DIARY_OFFLINE_STORAGE_VERSION });
+            const result = deps.storage.setItem(storageKey, payload);
+            if (isPromiseLike(result)) {
+                void Promise.resolve(result).catch(() => undefined);
+            }
+        }
+        catch {
+            // Ignore storage quota or serialization errors so local state stays usable.
+        }
+    };
+    let state;
+    const get = () => state;
+    const applyState = (partial, replace = false, shouldPersist = true) => {
+        const nextPartial = typeof partial === "function" ? partial(state) : partial;
+        if (Object.is(nextPartial, state))
+            return;
+        const prevState = state;
+        const nextState = replace ? nextPartial : Object.assign({}, state, nextPartial);
+        state = nextState;
+        if (shouldPersist && state.book !== prevState.book) {
+            persistBook(state.book);
+        }
+        for (const listener of [...listeners]) {
+            listener(state, prevState);
+        }
+    };
+    const set = (partial, replace) => {
+        applyState(partial, replace === true, true);
+    };
+    const mirrorOutboxDiff = (prevOutbox, nextOutbox) => {
+        if ((!deps.onOutboxUpsert && !deps.onOutboxRemove) || prevOutbox === nextOutbox)
+            return;
+        for (const [uid, note] of Object.entries(nextOutbox)) {
+            if (prevOutbox[uid] !== note) {
+                deps.onOutboxUpsert?.(note);
+            }
+        }
+        for (const uid of Object.keys(prevOutbox)) {
+            if (!(uid in nextOutbox)) {
+                deps.onOutboxRemove?.(uid);
+            }
+        }
+    };
+    const change = (next) => {
+        if (next === null)
+            return false;
+        const prevOutbox = get().book.outbox;
+        set({ book: next });
+        mirrorOutboxDiff(prevOutbox, next.outbox);
+        return true;
+    };
+    /** One pass: pending outbox changes one by one, then refresh the server diary snapshot. */
+    const pass = async () => {
+        for (const send of toSend(get().book)) {
+            let outcome;
+            let failure = null;
+            try {
+                const saved = await deps.notes.save(send);
+                outcome = { kind: "taken", note: saved.note ?? null };
+            }
+            catch (cause) {
+                failure = cause;
+                outcome = outcomeOf(cause);
+            }
+            if (outcome.kind === "later") {
+                if (outcome.older)
+                    set({ older: true });
+                if (outcome.older || isUnreachableHttpError(failure))
+                    throw failure;
+                break;
+            }
+            if (outcome.kind === "taken")
+                change(markDiaryNoteSent(get().book, send, outcome.note));
+            else if (change(markDiaryNoteRefused(get().book, send, outcome.why)))
+                set({ problem: notSaved(outcome.why) });
+        }
+        try {
+            const page = await deps.notes.list();
+            change(takeDiaryNotes(get().book, page.notes));
+            set({ older: false });
+            return page;
+        }
+        catch (cause) {
+            if (isOlderServer(cause))
+                set({ older: true });
+            throw cause;
+        }
+    };
+    const schedule = () => {
+        if (timer !== null)
+            clearTimer(timer);
+        timer = hasUnsent(get().book)
+            ? setTimer(() => {
+                timer = null;
+                get().kick();
+            }, retryMs)
+            : null;
+    };
+    const initialState = {
+        book: emptyDiaryBook,
+        problem: null,
+        older: false,
+        save: (text, editing = null) => {
+            if (!change(saveDiaryNote(get().book, text, editing, { uid: deps.newId(), now: now() })))
+                return false;
+            set({ problem: null });
+            get().kick();
+            return true;
+        },
+        remove: (uid) => {
+            get().save("", uid);
+        },
+        keepDraft: (draft) => {
+            change(setDraft(get().book, draft));
+        },
+        dismissProblem: () => set({ problem: null }),
+        sync: () => {
+            if (running) {
+                again = true;
+                return running;
+            }
+            const run = async () => {
+                try {
+                    let page;
+                    do {
+                        again = false;
+                        page = await pass();
+                    } while (again);
+                    return page;
+                }
+                finally {
+                    running = null;
+                    schedule();
+                }
+            };
+            running = run();
+            return running;
+        },
+        kick: () => {
+            void get()
+                .sync()
+                .catch(() => undefined);
+        },
+        forgetServer: () => {
+            const { book } = get();
+            set({ book: { ...book, notes: [] }, problem: null, older: false });
+        },
+    };
+    state = initialState;
+    const finishHydration = (raw, failed) => {
+        if (!failed) {
+            const restored = parsePersistedBook(raw);
+            if (restored) {
+                applyState({ book: restored }, false, false);
+            }
+            if (deps.onOutboxUpsert) {
+                for (const note of Object.values(state.book.outbox)) {
+                    deps.onOutboxUpsert(note);
+                }
+            }
+        }
+        hydrated = true;
+        for (const listener of [...hydrationListeners]) {
+            listener(state);
+        }
+    };
+    const rehydrate = () => {
+        let rawOrPromise;
+        try {
+            rawOrPromise = deps.storage.getItem(storageKey);
+        }
+        catch {
+            finishHydration(null, true);
+            return Promise.resolve();
+        }
+        if (isPromiseLike(rawOrPromise)) {
+            return Promise.resolve(rawOrPromise).then((raw) => {
+                finishHydration(raw, false);
+            }, () => {
+                finishHydration(null, true);
+            });
+        }
+        finishHydration(rawOrPromise, false);
+        return Promise.resolve();
+    };
+    rehydrate().catch(() => undefined);
+    return {
+        getState: get,
+        getInitialState: () => initialState,
+        setState: set,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        persist: {
+            rehydrate,
+            onFinishHydration(listener) {
+                hydrationListeners.add(listener);
+                return () => {
+                    hydrationListeners.delete(listener);
+                };
+            },
+            hasHydrated: () => hydrated,
+        },
+    };
 }
 /** Creates a deduplicating, generation-guarded store for Diary notes. */
 export function createDiaryNotesStore(getHttp) {

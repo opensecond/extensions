@@ -7,11 +7,13 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use opensecond_api::health_today::HealthToday;
 use opensecond_plugin_sdk::{
-    ContextFrame, PluginContext, PluginError, PluginHealth, TaskLifecycleEvent, TurnContextInput,
+    ContextFrame, HealthSyncSnapshot, PluginContext, PluginError, PluginHealth, TaskLifecycleEvent,
+    TurnContextInput,
 };
 use serde_json::{Value, json};
 
 use crate::HEALTH_PLUGIN_ID;
+use crate::data_service::HealthDataService;
 use crate::dto::{
     HealthConfigUpdateRequest, HealthConfigView, HealthCountsView, HealthDaysQuery,
     HealthDaysResponse, HealthPluginSummaryResponse, HealthSyncEventView, HealthSyncLogQuery,
@@ -75,6 +77,7 @@ struct HealthServiceInner {
 #[derive(Clone, Debug)]
 pub(crate) struct HealthPluginService {
     inner: Arc<HealthServiceInner>,
+    data: Option<Arc<OnceLock<HealthDataService>>>,
 }
 
 impl Default for HealthPluginService {
@@ -92,18 +95,44 @@ impl HealthPluginService {
                 hot_cache: RwLock::new(HealthHotCache::default()),
                 stats: HealthStats::default(),
             }),
+            data: None,
         }
+    }
+
+    pub(crate) fn with_data(data: Arc<OnceLock<HealthDataService>>) -> Self {
+        Self {
+            data: Some(data),
+            ..Self::new()
+        }
+    }
+
+    /// Returns a policy-only clone without the `data` handle so `HealthDataService` never forms
+    /// an `Arc` cycle back to itself.
+    pub(crate) fn policy_handle(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            data: None,
+        }
+    }
+
+    fn bound_data(&self) -> Option<&HealthDataService> {
+        self.data.as_ref().and_then(|slot| slot.get())
     }
 
     pub(crate) async fn init(&self, ctx: &PluginContext) -> Result<(), PluginError> {
         let store = ctx.plugin_store()?.clone();
-        let reader = ctx.health_reader()?;
-        let _ = ctx.task_reader()?;
-        let _ = ctx.event_publisher()?;
-
         let persistence = HealthPersistence::new(store);
         let config = persistence.load_config().await?;
-        let today = reader.today().await.unwrap_or(None);
+        drop(self.inner.ctx.set(ctx.clone()));
+        drop(self.inner.persistence.set(persistence));
+
+        let today = if let Some(data) = self.bound_data() {
+            data.now().await.ok()
+        } else if let Ok(reader) = ctx.health_reader() {
+            reader.today().await.unwrap_or(None)
+        } else {
+            None
+        };
 
         {
             let mut guard = self
@@ -115,8 +144,6 @@ impl HealthPluginService {
             guard.today = today;
         }
 
-        drop(self.inner.ctx.set(ctx.clone()));
-        drop(self.inner.persistence.set(persistence));
         Ok(())
     }
 
@@ -333,15 +360,58 @@ impl HealthPluginService {
 
     // ---- API & Tool operations ----
 
-    pub(crate) async fn summary(&self) -> Result<HealthPluginSummaryResponse, HealthOpError> {
+    async fn read_today(&self) -> Result<Option<HealthToday>, PluginError> {
+        if let Some(data) = self.bound_data() {
+            return data
+                .now()
+                .await
+                .map(Some)
+                .map_err(|err| PluginError::Storage(err.to_string()));
+        }
         let ctx = self.require_ctx()?;
+        ctx.health_reader()?.today().await
+    }
+
+    async fn read_recent_health_days(&self, limit: u64) -> Result<Vec<Value>, PluginError> {
+        if let Some(data) = self.bound_data() {
+            return data
+                .raw_recent_health_days(limit)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()));
+        }
+        let ctx = self.require_ctx()?;
+        ctx.health_reader()?.recent_health_days(limit).await
+    }
+
+    async fn read_recent_screentime_days(&self, days: i64) -> Result<Vec<Value>, PluginError> {
+        if let Some(data) = self.bound_data() {
+            return data
+                .raw_recent_screentime_days(days)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()));
+        }
+        let ctx = self.require_ctx()?;
+        ctx.health_reader()?.recent_screentime_days(days).await
+    }
+
+    async fn read_sync_snapshot(&self) -> Result<HealthSyncSnapshot, PluginError> {
+        if let Some(data) = self.bound_data() {
+            return data
+                .sync_snapshot()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()));
+        }
+        let ctx = self.require_ctx()?;
+        ctx.health_reader()?.sync_snapshot().await
+    }
+
+    pub(crate) async fn summary(&self) -> Result<HealthPluginSummaryResponse, HealthOpError> {
         let store = self.require_persistence()?;
-        let reader = ctx.health_reader()?;
 
         let config = store.load_config().await?;
-        let today_opt = reader.today().await?;
+        let today_opt = self.read_today().await?;
         self.update_today_cache(today_opt.clone());
-        let sync_snap = reader.sync_snapshot().await?;
+        let sync_snap = self.read_sync_snapshot().await?;
         let sync_events_count = store.count_sync_events().await?;
         let walk_closures_count = store.count_walk_closures().await?;
         let recent_sync_events = store.list_sync_events(RECENT_SYNC_EVENTS_LIMIT).await?;
@@ -441,11 +511,9 @@ impl HealthPluginService {
         &self,
         query: HealthDaysQuery,
     ) -> Result<HealthDaysResponse, HealthOpError> {
-        let ctx = self.require_ctx()?;
-        let reader = ctx.health_reader()?;
         let limit = u64::from(query.days.unwrap_or(7).clamp(1, 90));
-        let days = reader.recent_health_days(limit).await?;
-        let snap = reader.sync_snapshot().await?;
+        let days = self.read_recent_health_days(limit).await?;
+        let snap = self.read_sync_snapshot().await?;
         Ok(HealthDaysResponse {
             last_sync: snap.health_at,
             days,
@@ -456,11 +524,9 @@ impl HealthPluginService {
         &self,
         query: HealthDaysQuery,
     ) -> Result<ScreenTimeDaysResponse, HealthOpError> {
-        let ctx = self.require_ctx()?;
-        let reader = ctx.health_reader()?;
         let lookback = i64::from(query.days.unwrap_or(7).clamp(1, 90));
-        let days = reader.recent_screentime_days(lookback).await?;
-        let snap = reader.sync_snapshot().await?;
+        let days = self.read_recent_screentime_days(lookback).await?;
+        let snap = self.read_sync_snapshot().await?;
         Ok(ScreenTimeDaysResponse {
             last_sync: snap.screentime_at,
             days,

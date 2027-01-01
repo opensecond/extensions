@@ -1,8 +1,9 @@
 //! Owner health and screen-time ingestion service owned by [`crate::HealthPlugin`].
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
+use futures_util::future::BoxFuture;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use opensecond_api::health_data::Saved;
@@ -10,7 +11,7 @@ use opensecond_api::health_today::HealthToday;
 use opensecond_api::time::Timestamp as WireTime;
 use opensecond_core::Clock;
 use opensecond_core::health_data::{STEPS_TARGET, WALK_MINUTES};
-use opensecond_plugin_sdk::{HealthSyncSnapshot, timestamp_to_api};
+use opensecond_plugin_sdk::{HealthReader, HealthSyncSnapshot, PluginError, timestamp_to_api};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -63,7 +64,7 @@ pub struct HealthDataService {
 #[derive(Debug)]
 struct Inner {
     storage: Arc<dyn HealthDataStorage>,
-    walks: Arc<dyn WalkTasks>,
+    walks: RwLock<Arc<dyn WalkTasks>>,
     clock: Arc<dyn Clock>,
     zones: fn(&str) -> Option<TimeZone>,
     policy: HealthPluginService,
@@ -86,12 +87,31 @@ impl HealthDataService {
         Self {
             inner: Arc::new(Inner {
                 storage,
-                walks,
+                walks: RwLock::new(walks),
                 clock,
                 zones: system_zone,
                 policy,
             }),
         }
+    }
+
+    /// Replaces the [`WalkTasks`] port (e.g., when wired by the host after plugin boot).
+    pub fn set_walks(&self, walks: Arc<dyn WalkTasks>) {
+        *self
+            .inner
+            .walks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = walks;
+    }
+
+    fn walks(&self) -> Arc<dyn WalkTasks> {
+        Arc::clone(
+            &self
+                .inner
+                .walks
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 
     async fn get_setting<T: DeserializeOwned>(
@@ -308,9 +328,7 @@ impl HealthDataService {
         let Some(project) = project else {
             return Ok(Vec::new());
         };
-        Ok(select_walk_targets(
-            self.inner.walks.open_tasks(project).await?,
-        ))
+        Ok(select_walk_targets(self.walks().open_tasks(project).await?))
     }
 
     /// Today's health for the state: the phone's day, its numbers, the steps target, and the
@@ -322,7 +340,7 @@ impl HealthDataService {
     pub async fn now(&self) -> Result<HealthToday, HealthError> {
         let today = format_day(self.phone_day(0).await?);
         let data = self.day(&today).await?.unwrap_or_else(|| json!({}));
-        let project = self.inner.walks.project().await?;
+        let project = self.walks().project().await?;
         let tasks = self.walk_tasks(project).await?;
         let steps_target = self.effective_steps_target().await?;
         let at = self.health_at().await?;
@@ -346,7 +364,7 @@ impl HealthDataService {
         if !auto_close {
             return Ok(());
         }
-        let Some(project) = self.inner.walks.project().await? else {
+        let Some(project) = self.walks().project().await? else {
             return Ok(());
         };
         let zone = self.zone().await?;
@@ -372,8 +390,7 @@ impl HealthDataService {
                     evidence,
                     done_at,
                 } => {
-                    self.inner
-                        .walks
+                    self.walks()
                         .close(task_id, evidence.clone(), done_at)
                         .await?;
                     (task_id, "closed", evidence)
@@ -384,8 +401,7 @@ impl HealthDataService {
                     done_at,
                 } => {
                     let id = self
-                        .inner
-                        .walks
+                        .walks()
                         .log(project, title, evidence.clone(), done_at)
                         .await?;
                     (id, "logged", evidence)
@@ -440,6 +456,41 @@ impl HealthDataService {
         }
         let last_sync = self.screentime_at().await?;
         Ok(format_screentime_days_tool_json(&rows, last_sync.as_ref()))
+    }
+}
+
+impl HealthReader for HealthDataService {
+    fn today(&self) -> BoxFuture<'_, Result<Option<HealthToday>, PluginError>> {
+        Box::pin(async move {
+            self.now()
+                .await
+                .map(Some)
+                .map_err(|err| PluginError::Storage(err.to_string()))
+        })
+    }
+
+    fn recent_health_days(&self, limit: u64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
+        Box::pin(async move {
+            self.raw_recent_health_days(limit)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))
+        })
+    }
+
+    fn recent_screentime_days(&self, days: i64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
+        Box::pin(async move {
+            self.raw_recent_screentime_days(days)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))
+        })
+    }
+
+    fn sync_snapshot(&self) -> BoxFuture<'_, Result<HealthSyncSnapshot, PluginError>> {
+        Box::pin(async move {
+            self.sync_snapshot()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))
+        })
     }
 }
 

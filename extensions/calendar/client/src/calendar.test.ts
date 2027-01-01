@@ -4,6 +4,10 @@ import { validateExtensionViewDocument, type ExtensionViewDocument } from "@open
 import { describe, expect, it, vi } from "vitest";
 import {
   CALENDAR_API_PATH,
+  CALENDAR_DESKTOP_ACTIVATION_EVENTS,
+  CALENDAR_DESKTOP_ROUTES,
+  CALENDAR_DESKTOP_ROUTE_IDS,
+  CALENDAR_PAGE_ROUTE_ID,
   CALENDAR_PLUGIN_ID,
   CALENDAR_VIEW_ACTIONS,
   DEMO_CALENDAR_PAGE,
@@ -12,6 +16,7 @@ import {
   calendarColor,
   createCalendarApiClient,
   createCalendarDeclarativeViewProvider,
+  createCalendarDesktopManifest,
   createCalendarExtension,
   createCalendarManifest,
   createCalendarStore,
@@ -163,6 +168,33 @@ describe("calendar API, store, and plugin", () => {
     kernel.registerPlugin(createCalendarExtension({ store }));
     await kernel.dispatchLifecycle({ type: "sign_out", previousServerId: "s1" });
     expect(store.getState().page).toBeNull();
+  });
+
+  it("exports canonical Desktop route ID and deep-link alias and registers calendar.page route loader", async () => {
+    expect(CALENDAR_DESKTOP_ROUTE_IDS).toEqual({ page: "calendar.page" });
+    expect(CALENDAR_PAGE_ROUTE_ID).toBe("calendar.page");
+    expect(CALENDAR_DESKTOP_ROUTES).toEqual([
+      { routeId: "calendar.page", title: "Calendar", presentation: "screen", aliases: ["calendar"] },
+    ]);
+    expect(CALENDAR_DESKTOP_ACTIVATION_EVENTS).toEqual(["onRoute:calendar.page"]);
+
+    const manifest = createCalendarDesktopManifest();
+    expect(manifest.platforms).toEqual(["desktop"]);
+    expect(manifest.serverManaged).toBe(true);
+    expect(manifest.routes).toEqual(CALENDAR_DESKTOP_ROUTES);
+
+    const pageView = { name: "DesktopCalendarPage" };
+    const kernel = createClientKernel({ platform: "desktop" });
+    kernel.registerPlugin(
+      createCalendarExtension({
+        manifest,
+        routeLoaders: {
+          [CALENDAR_PAGE_ROUTE_ID]: () => Promise.resolve({ default: pageView }),
+        },
+      }),
+    );
+
+    expect(await kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)?.loader()).toEqual({ default: pageView });
   });
 });
 

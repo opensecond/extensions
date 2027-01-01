@@ -1,5 +1,5 @@
 import { HOST_HTTP_TOKEN, } from "@opensecond/client-kernel";
-import { DIARY_PLUGIN_ID, DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, createDiaryManifest } from "./manifest.js";
+import { DIARY_PAGE_ROUTE_ID, DIARY_PLUGIN_ID, DIARY_QUICK_NOTE_ROUTE_ID, DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, createDiaryManifest, } from "./manifest.js";
 import { createDiaryNotesStore } from "./store.js";
 /** Creates the framework-neutral Diary extension wired to host adapters and live event refreshes. */
 export function createDiaryExtension(adapters) {
@@ -51,13 +51,10 @@ export function createDiaryExtension(adapters) {
                     ctx.unregisterSlot(slot.slotId);
                 });
             }
-            const routeEntries = [
-                [DIARY_ROUTE_ID, adapters?.routeLoaders?.[DIARY_ROUTE_ID]],
-                [QUICK_NOTE_ROUTE_ID, adapters?.routeLoaders?.[QUICK_NOTE_ROUTE_ID]],
-            ];
-            for (const [routeId, loader] of routeEntries) {
-                if (loader && manifest.routes?.some((route) => route.routeId === routeId)) {
-                    ctx.addDisposable(ctx.registerRoute(routeId, loader));
+            for (const route of manifest.routes ?? []) {
+                const loader = adapters?.routeLoaders?.[route.routeId];
+                if (loader) {
+                    ctx.addDisposable(ctx.registerRoute(route.routeId, loader));
                 }
             }
         },

@@ -1,4 +1,4 @@
-export { DARK_PLUGIN_ID, createDarkManifest } from "./manifest.js";
+export { DARK_DESKTOP_ACTIVATION_EVENTS, DARK_PLUGIN_ID, createDarkDesktopManifest, createDarkManifest } from "./manifest.js";
 export { createDarkClient, type DarkClient } from "./api.js";
 export {
   areDarkIsolationGuaranteesIntact,

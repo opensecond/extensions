@@ -1,5 +1,16 @@
 /** Canonical identifier for the Health client extension. */
 export const HEALTH_PLUGIN_ID = "health";
+/** Canonical Desktop UI slot declarations for the Health extension. */
+export const HEALTH_DESKTOP_UI_SLOTS = [
+    { slot: "settings_panel", slotId: "health-settings", title: "Personal Health & Screen Time", priority: 55 },
+    { slot: "sidebar_section", slotId: "health-sidebar", title: "Health", priority: 40 },
+];
+/** Canonical lazy activation events for the Health Desktop extension. */
+export const HEALTH_DESKTOP_ACTIVATION_EVENTS = [
+    "onSlot:settings_panel",
+    "onSlot:sidebar_section",
+    "onEvent:health.*",
+];
 const DEFAULT_HEALTH_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events"];
 const DEFAULT_HEALTH_ACTIVATION_EVENTS = ["onSlot:settings_panel", "onSlot:sidebar_section"];
 const BASE_HEALTH_MANIFEST = {
@@ -26,4 +37,15 @@ export function createHealthManifest(overrides) {
         defaultEnabled: overrides?.defaultEnabled ?? BASE_HEALTH_MANIFEST.defaultEnabled,
         activationEvents: [...(overrides?.activationEvents ?? DEFAULT_HEALTH_ACTIVATION_EVENTS)],
     };
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-health`. */
+export function createHealthDesktopManifest(overrides) {
+    return createHealthManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        uiSlots: HEALTH_DESKTOP_UI_SLOTS,
+        activationEvents: HEALTH_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
 }

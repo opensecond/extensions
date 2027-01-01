@@ -370,3 +370,7 @@ export function createBriefingsDeclarativeViewProvider(options) {
         onAction,
     };
 }
+/** Maps a Briefings sidebar declarative node ID to its stable host test ID. */
+export function mapBriefingsSidebarNodeTestId(nodeId) {
+    return nodeId.startsWith("prep-") ? `briefings-sidebar-${nodeId}` : nodeId;
+}

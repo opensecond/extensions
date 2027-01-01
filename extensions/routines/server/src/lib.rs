@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
     Capability, HookKind, KernelEventPublisher, MigrationMeta, OpenSecondPlugin, PluginContext,
-    PluginError, PluginHealth, PluginManifest, PluginMigration, PluginSlotKind,
+    PluginError, PluginHealth, PluginManifest, PluginMigration, PluginSlotKind, PluginStoreHandle,
     PluginToolRegistrar, UiSlotDecl,
 };
 
@@ -26,8 +26,9 @@ use crate::storage::RoutinesTelemetryStore;
 pub use crate::schedule::{AssistantSchedule, OpenTaskRef, ScheduleSourcesData, ScheduledCheckin};
 pub use crate::service::{QUIET_KEY, Quiet, ROUTINES_KEY, Routine, RoutineService};
 pub use crate::storage::{
-    MemoryRoutineStorage, NoRoutineControl, NoRoutineRooms, RoutineControlBridge,
-    RoutineRoomsReader, RoutineSignalSink, RoutineStorage, RoutineStorageError,
+    MemoryRoutineStorage, NoRoutineControl, NoRoutineRooms, PluginRoutineStorage,
+    PluginStoreRoutineEvents, RoutineControlBridge, RoutineEventBridge, RoutineRoomsReader,
+    RoutineSignalSink, RoutineStorage, RoutineStorageError,
 };
 
 /// Canonical plugin identifier for Routines & Quiet Hours.
@@ -41,10 +42,16 @@ const ROUTINES_CAPABILITIES: &[Capability] = &[
 
 const ROUTINES_HOOKS: &[HookKind] = &[];
 
-const ROUTINES_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("routines_tables"),
-}];
+const ROUTINES_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("routines_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("routines_storage"),
+    },
+];
 
 const ROUTINES_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SettingsPanel,
@@ -75,10 +82,12 @@ pub const ROUTINES_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_routines_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_routines_storage.sql");
 
 #[derive(Debug, Default)]
 struct RoutinesPluginInner {
     initialized: AtomicBool,
+    plugin_store: OnceLock<PluginStoreHandle>,
     service: OnceLock<RoutineService>,
     control: OnceLock<Arc<dyn RoutineControlBridge>>,
     telemetry: OnceLock<(RoutinesTelemetryStore, Option<KernelEventPublisher>)>,
@@ -114,8 +123,13 @@ impl RoutinesPluginState {
         drop(self.inner.control.set(control));
     }
 
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
+    }
+
     fn init(&self, ctx: &PluginContext) {
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             let telemetry_store = RoutinesTelemetryStore::new(store.clone());
             let events = ctx.event_publisher().ok().cloned();
             if let Some(service) = self.inner.service.get() {
@@ -163,6 +177,12 @@ impl RoutinesPlugin {
     pub fn service(&self) -> Option<&RoutineService> {
         self.state.service_ref()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for RoutinesPlugin {
@@ -171,7 +191,10 @@ impl OpenSecondPlugin for RoutinesPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration::named(1, "routines_tables", MIGRATION_0001)]
+        vec![
+            PluginMigration::named(1, "routines_tables", MIGRATION_0001),
+            PluginMigration::named(2, "routines_storage", MIGRATION_0002),
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -196,24 +219,121 @@ impl OpenSecondPlugin for RoutinesPlugin {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::collections::BTreeMap;
 
     use jiff::tz::TimeZone;
     use opensecond_core::ManualClock;
     use opensecond_plugin_sdk::{
-        PluginHealthStatus, PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow,
-        is_valid_plugin_id,
+        OutageReader, PluginHealthStatus, PluginStorageBackend, PluginStoreHandle, SkippedSource,
+        SqlParam, SqlRow, is_valid_plugin_id,
     };
+    use sea_orm::sqlx::{Column as _, Row as _, TypeInfo as _, ValueRef as _};
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
     use serde_json::Value;
 
     use super::*;
 
-    #[derive(Debug, Default)]
-    struct MockStore {
-        rows: Mutex<Vec<SqlRow>>,
+    #[derive(Debug)]
+    struct SqliteRoutinesTestStore {
+        conn: DatabaseConnection,
     }
 
-    impl PluginStorageBackend for MockStore {
+    impl SqliteRoutinesTestStore {
+        async fn open() -> Self {
+            let mut opts = ConnectOptions::new("sqlite::memory:");
+            opts.max_connections(1);
+            let conn = Database::connect(opts).await.unwrap();
+            let store = Self { conn };
+            store.apply_script(MIGRATION_0001).await;
+            store.apply_script(MIGRATION_0002).await;
+            store
+        }
+
+        async fn apply_script(&self, script: &str) {
+            for raw in script.split(';') {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                assert_valid_routines_sql(trimmed);
+                let stmt =
+                    Statement::from_string(self.conn.get_database_backend(), trimmed.to_owned());
+                self.conn.execute_raw(stmt).await.unwrap();
+            }
+        }
+    }
+
+    fn assert_valid_routines_sql(sql: &str) {
+        let upper = sql.to_ascii_uppercase();
+        for forbidden in ["ON CONFLICT", "PRAGMA", "ATTACH", "DETACH", "REFERENCES"] {
+            assert!(
+                !upper.contains(forbidden),
+                "forbidden SQL construct '{forbidden}' in: {sql}"
+            );
+        }
+        let tokens: Vec<&str> = sql
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|t| !t.is_empty())
+            .collect();
+        for (i, token) in tokens.iter().enumerate() {
+            let word = token.to_ascii_uppercase();
+            let target = match word.as_str() {
+                "FROM" | "JOIN" | "INTO" => tokens.get(i + 1).copied(),
+                "UPDATE" if i == 0 => tokens.get(i + 1).copied(),
+                _ => None,
+            };
+            if let Some(table) = target {
+                assert!(
+                    table.starts_with("plugin_routines_"),
+                    "table '{table}' missing 'plugin_routines_' prefix in: {sql}"
+                );
+            }
+        }
+    }
+
+    fn map_param(param: SqlParam) -> sea_orm::Value {
+        match param {
+            SqlParam::Null => sea_orm::Value::BigInt(None),
+            SqlParam::Integer(v) => sea_orm::Value::BigInt(Some(v)),
+            SqlParam::Real(v) => sea_orm::Value::Double(Some(v)),
+            SqlParam::Text(v) => sea_orm::Value::String(Some(v)),
+            SqlParam::Blob(v) => sea_orm::Value::Bytes(Some(v)),
+        }
+    }
+
+    fn decode_row(row: &sea_orm::QueryResult) -> SqlRow {
+        let sqlite_row = row.try_as_sqlite_row().unwrap();
+        let mut map = BTreeMap::new();
+        for (idx, col) in sqlite_row.columns().iter().enumerate() {
+            let raw = sqlite_row.try_get_raw(idx).unwrap();
+            let val = if raw.is_null() {
+                Value::Null
+            } else {
+                match raw.type_info().name() {
+                    "INTEGER" | "BOOLEAN" => {
+                        let v: i64 = sqlite_row.try_get(idx).unwrap();
+                        Value::from(v)
+                    }
+                    "REAL" => {
+                        let v: f64 = sqlite_row.try_get(idx).unwrap();
+                        serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number)
+                    }
+                    "BLOB" => {
+                        let bytes: Vec<u8> = sqlite_row.try_get(idx).unwrap();
+                        Value::from(bytes)
+                    }
+                    _ => {
+                        let s: String = sqlite_row.try_get(idx).unwrap();
+                        Value::String(s)
+                    }
+                }
+            };
+            map.insert(col.name().to_owned(), val);
+        }
+        map
+    }
+
+    impl PluginStorageBackend for SqliteRoutinesTestStore {
         fn plugin_id(&self) -> &str {
             ROUTINES_PLUGIN_ID
         }
@@ -232,40 +352,41 @@ mod tests {
             params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<u64, PluginError>> {
             Box::pin(async move {
-                let mut rows = self.rows.lock().unwrap();
-                if sql.starts_with("INSERT") {
-                    let id = match params.first() {
-                        Some(SqlParam::Text(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                    rows.push(
-                        [("run_id".to_owned(), Value::String(id))]
-                            .into_iter()
-                            .collect(),
-                    );
-                }
-                Ok(1)
+                assert_valid_routines_sql(sql);
+                let values: Vec<sea_orm::Value> = params.into_iter().map(map_param).collect();
+                let stmt = Statement::from_sql_and_values(
+                    self.conn.get_database_backend(),
+                    sql.to_owned(),
+                    values,
+                );
+                let res = self
+                    .conn
+                    .execute_raw(stmt)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?;
+                Ok(res.rows_affected())
             })
         }
 
         fn query<'a>(
             &'a self,
             sql: &'a str,
-            _params: Vec<SqlParam>,
+            params: Vec<SqlParam>,
         ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
             Box::pin(async move {
-                let rows = self.rows.lock().unwrap();
-                if sql.contains("COUNT(*)") {
-                    return Ok(vec![
-                        [(
-                            "cnt".to_owned(),
-                            Value::from(i64::try_from(rows.len()).unwrap_or(0)),
-                        )]
-                        .into_iter()
-                        .collect(),
-                    ]);
-                }
-                Ok(Vec::new())
+                assert_valid_routines_sql(sql);
+                let values: Vec<sea_orm::Value> = params.into_iter().map(map_param).collect();
+                let stmt = Statement::from_sql_and_values(
+                    self.conn.get_database_backend(),
+                    sql.to_owned(),
+                    values,
+                );
+                let rows = self
+                    .conn
+                    .query_all_raw(stmt)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?;
+                Ok(rows.iter().map(decode_row).collect())
             })
         }
 
@@ -289,6 +410,31 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct StubOutages(Vec<String>);
+
+    impl OutageReader for StubOutages {
+        fn skipped(&self, routine: &str) -> BoxFuture<'_, Result<Vec<SkippedSource>, PluginError>> {
+            let lines = if routine == "morning_brief" {
+                self.0.clone()
+            } else {
+                Vec::new()
+            };
+            Box::pin(async move {
+                Ok(lines
+                    .into_iter()
+                    .map(|line| SkippedSource {
+                        capability: "read_calendar".to_owned(),
+                        connection: "google-calendar:primary".to_owned(),
+                        label: "Google Calendar".to_owned(),
+                        reason: "auth_expired".to_owned(),
+                        line,
+                    })
+                    .collect())
+            })
+        }
+    }
+
     #[test]
     fn manifest_and_migrations_follow_microkernel_rules() {
         let plugin = RoutinesPlugin::new();
@@ -297,9 +443,11 @@ mod tests {
         assert_eq!(manifest.id, ROUTINES_PLUGIN_ID);
         assert!(plugin.route_prefix().is_none());
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.migrations().len(), 2);
         assert!(MIGRATION_0001.contains("plugin_routines_runs"));
         assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        assert!(MIGRATION_0002.contains("plugin_routines_kv"));
+        assert!(!MIGRATION_0002.contains("ON CONFLICT"));
 
         let mut registrar = PluginToolRegistrar::new(manifest);
         plugin.register_tools(&mut registrar).unwrap();
@@ -311,7 +459,7 @@ mod tests {
         let plugin = RoutinesPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
 
-        let store = Arc::new(MockStore::default());
+        let store = Arc::new(SqliteRoutinesTestStore::open().await);
         let ctx = PluginContext::builder(ROUTINES_MANIFEST.clone())
             .with_clock(Arc::new(ManualClock::new(
                 "2026-10-21T08:15:00Z".parse().unwrap(),
@@ -321,6 +469,7 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let mem = Arc::new(MemoryRoutineStorage::new());
         let svc = RoutineService::new(
@@ -342,5 +491,71 @@ mod tests {
         assert_eq!(svc.tick(&NoRoutineRooms).await.unwrap(), 1);
         let telemetry = RoutinesTelemetryStore::new(ctx.plugin_store().unwrap().clone());
         assert_eq!(telemetry.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn plugin_routine_storage_persists_kv_switches_dedupes_and_reads_outages() {
+        let backend = Arc::new(SqliteRoutinesTestStore::open().await);
+        let handle = PluginStoreHandle::new(backend);
+        let storage = Arc::new(
+            PluginRoutineStorage::new(handle.clone()).with_outage_reader(Arc::new(StubOutages(
+                vec!["Skipped calendar check because Google Calendar needs sign-in".to_owned()],
+            ))),
+        );
+
+        // Initially empty.
+        assert_eq!(storage.get_routines().await.unwrap(), None);
+        assert_eq!(storage.get_quiet().await.unwrap(), None);
+        assert_eq!(storage.get_switch("news_wakes").await.unwrap(), None);
+
+        // Direct KV helpers.
+        storage.set_kv("custom", "v1").await.unwrap();
+        assert_eq!(
+            storage.get_kv("custom").await.unwrap().as_deref(),
+            Some("v1")
+        );
+        storage.set_kv("custom", "v2").await.unwrap();
+        assert_eq!(
+            storage.get_kv("custom").await.unwrap().as_deref(),
+            Some("v2")
+        );
+        storage.delete_kv("custom").await.unwrap();
+        assert_eq!(storage.get_kv("custom").await.unwrap(), None);
+
+        // OutageReader integration.
+        assert_eq!(
+            storage.skipped_morning_brief().await.unwrap(),
+            vec!["Skipped calendar check because Google Calendar needs sign-in".to_owned()]
+        );
+
+        // RoutineService over PluginRoutineStorage persists routines, quiet hours, switches,
+        // and deduplicates ticks via plugin_routines_runs.
+        let clock = Arc::new(ManualClock::new("2026-10-21T08:15:00Z".parse().unwrap()));
+        let svc = RoutineService::new(storage.clone(), clock, TimeZone::UTC);
+        let routines = vec![Routine {
+            at: "08:00".to_owned(),
+            what: "Morning brief: quick status.".to_owned(),
+            day: None,
+        }];
+        let quiet = Quiet {
+            from: "22:30".to_owned(),
+            to: "07:00".to_owned(),
+        };
+        svc.set(Some(&routines), Some(&quiet)).await.unwrap();
+        svc.set_switch_key("news_wakes", false).await.unwrap();
+
+        assert_eq!(svc.routines().await.unwrap(), routines);
+        assert_eq!(svc.quiet().await.unwrap(), Some(quiet));
+        assert_eq!(svc.switch_key("news_wakes").await.unwrap(), Some(false));
+
+        // First tick fires once and records the dedupe key; second tick same day fires 0.
+        assert_eq!(svc.tick(&NoRoutineRooms).await.unwrap(), 1);
+        assert_eq!(svc.tick(&NoRoutineRooms).await.unwrap(), 0);
+        assert!(
+            storage
+                .event_exists("routine:2026-10-21:08:00")
+                .await
+                .unwrap()
+        );
     }
 }

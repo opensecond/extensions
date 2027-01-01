@@ -1,4 +1,4 @@
-export { HEALTH_PLUGIN_ID, createHealthManifest } from "./manifest.js";
+export { HEALTH_DESKTOP_ACTIVATION_EVENTS, HEALTH_DESKTOP_UI_SLOTS, HEALTH_PLUGIN_ID, createHealthDesktopManifest, createHealthManifest, } from "./manifest.js";
 export { createHealthClient, type HealthClient } from "./api.js";
 export { formatHealthExerciseLabel, formatHealthStepsLabel, hasTodayHealthActivity } from "./model.js";
 export { createHealthSummaryStore, type HealthSummarySnapshot, type HealthSummaryStore } from "./store.js";

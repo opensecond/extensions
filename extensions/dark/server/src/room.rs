@@ -2,6 +2,7 @@
 //! controls, and streaming reply orchestration. Zero room/chat rows, zero events, zero memory,
 //! zero tools, and zero logged content.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,6 +21,7 @@ use crate::chat_model::{
 use crate::host::{DarkLineRecord, DarkLineStore, DarkStoreError, DarkStoreOpener};
 use crate::orchestration;
 use crate::service::DarkPluginService;
+use crate::sqlite_store::SqliteDarkStoreOpener;
 
 /// The models the room talks with: a cloud one, and a local one tried first if there is one.
 #[derive(Clone, Debug)]
@@ -87,6 +89,19 @@ impl DarkService {
         stopping: CancellationToken,
     ) -> Self {
         Self::with_policy(opener, clock, models, stopping, DarkPluginService::new())
+    }
+
+    /// Creates a Dark Room service backed by an isolated `dark.db` inside `folder`, using default
+    /// in-memory routing policy when no plugin coordinator is attached.
+    #[must_use]
+    pub fn new_sqlite(
+        folder: &Path,
+        clock: Arc<dyn Clock>,
+        models: DarkModels,
+        stopping: CancellationToken,
+    ) -> Self {
+        let opener: Arc<dyn DarkStoreOpener> = Arc::new(SqliteDarkStoreOpener::in_folder(folder));
+        Self::new(opener, clock, models, stopping)
     }
 
     /// Creates a Dark Room service backed by `opener`, talking with `models`, and governed by

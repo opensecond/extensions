@@ -15,12 +15,15 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  HEALTH_DESKTOP_ACTIVATION_EVENTS,
+  HEALTH_DESKTOP_UI_SLOTS,
   HEALTH_PLUGIN_ID,
   HEALTH_VIEW_ACTIONS,
   buildHealthSettingsView,
   buildHealthSidebarView,
   createHealthClient,
   createHealthDeclarativeViewProvider,
+  createHealthDesktopManifest,
   createHealthExtension,
   createHealthManifest,
   createHealthSummaryStore,
@@ -139,6 +142,13 @@ describe("manifest", () => {
     expect(createHealthManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createHealthManifest().defaultEnabled).toBe(true);
     expect(createHealthManifest().activationEvents).toEqual(["onSlot:settings_panel", "onSlot:sidebar_section"]);
+
+    const desktopManifest = createHealthDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.uiSlots).toEqual(HEALTH_DESKTOP_UI_SLOTS);
+    expect(desktopManifest.activationEvents).toEqual(HEALTH_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 

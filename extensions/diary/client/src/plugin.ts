@@ -6,7 +6,14 @@ import {
   type ClientPluginManifest,
   type HostHttpClient,
 } from "@opensecond/client-kernel";
-import { DIARY_PLUGIN_ID, DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, createDiaryManifest } from "./manifest.js";
+import {
+  DIARY_PAGE_ROUTE_ID,
+  DIARY_PLUGIN_ID,
+  DIARY_QUICK_NOTE_ROUTE_ID,
+  DIARY_ROUTE_ID,
+  QUICK_NOTE_ROUTE_ID,
+  createDiaryManifest,
+} from "./manifest.js";
 import { createDiaryNotesStore, type DiaryNotesStore } from "./store.js";
 
 /** Lazy UI slot loader contributed by a host shell to the Diary extension. */
@@ -19,6 +26,9 @@ export interface DiaryExtensionSlotRegistration<TComponent = unknown> {
 export interface DiaryExtensionRouteLoaders<TRoute = unknown> {
   readonly [DIARY_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
   readonly [QUICK_NOTE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [DIARY_PAGE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [DIARY_QUICK_NOTE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [routeId: string]: (() => Promise<{ default: TRoute }>) | undefined;
 }
 
 /** Platform-specific adapters injected when constructing the Diary [`ClientPlugin`]. */
@@ -90,13 +100,10 @@ export function createDiaryExtension<TSlot = unknown, TRoute = unknown>(adapters
           ctx.unregisterSlot(slot.slotId);
         });
       }
-      const routeEntries: readonly (readonly [string, (() => Promise<{ default: TRoute }>) | undefined])[] = [
-        [DIARY_ROUTE_ID, adapters?.routeLoaders?.[DIARY_ROUTE_ID]],
-        [QUICK_NOTE_ROUTE_ID, adapters?.routeLoaders?.[QUICK_NOTE_ROUTE_ID]],
-      ];
-      for (const [routeId, loader] of routeEntries) {
-        if (loader && manifest.routes?.some((route) => route.routeId === routeId)) {
-          ctx.addDisposable(ctx.registerRoute(routeId, loader));
+      for (const route of manifest.routes ?? []) {
+        const loader = adapters?.routeLoaders?.[route.routeId];
+        if (loader) {
+          ctx.addDisposable(ctx.registerRoute(route.routeId, loader));
         }
       }
     },

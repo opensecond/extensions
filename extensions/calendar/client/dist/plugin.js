@@ -1,4 +1,4 @@
-import { CALENDAR_ROUTE_ID, createCalendarManifest } from "./manifest.js";
+import { CALENDAR_PAGE_ROUTE_ID, CALENDAR_ROUTE_ID, createCalendarManifest } from "./manifest.js";
 import { createCalendarStore } from "./store.js";
 /** Creates the framework-neutral Calendar extension wired to host adapters. */
 export function createCalendarExtension(adapters) {
@@ -40,9 +40,11 @@ export function createCalendarExtension(adapters) {
                     ctx.unregisterSlot(slot.slotId);
                 });
             }
-            const routeLoader = adapters?.routeLoaders?.[CALENDAR_ROUTE_ID];
-            if (routeLoader && manifest.routes?.some((route) => route.routeId === CALENDAR_ROUTE_ID)) {
-                ctx.addDisposable(ctx.registerRoute(CALENDAR_ROUTE_ID, routeLoader));
+            for (const route of manifest.routes ?? []) {
+                const routeLoader = adapters?.routeLoaders?.[route.routeId];
+                if (routeLoader) {
+                    ctx.addDisposable(ctx.registerRoute(route.routeId, routeLoader));
+                }
             }
         },
     };
