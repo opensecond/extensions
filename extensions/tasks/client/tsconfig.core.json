@@ -4,6 +4,6 @@
     "lib": ["ES2023"],
     "jsx": "preserve"
   },
-  "include": ["src/*.ts"],
-  "exclude": ["src/*.test.ts", "src/*.spec.ts"]
+  "include": ["src/*.ts", "src/api/**/*.ts", "src/model/**/*.ts"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.spec.ts"]
 }

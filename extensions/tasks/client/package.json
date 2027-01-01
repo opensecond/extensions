@@ -28,6 +28,18 @@
       "types": "./dist/model.d.ts",
       "import": "./dist/model.js"
     },
+    "./mirror": {
+      "types": "./dist/mirror.d.ts",
+      "import": "./dist/mirror.js"
+    },
+    "./work-items": {
+      "types": "./dist/work-items.d.ts",
+      "import": "./dist/work-items.js"
+    },
+    "./needs": {
+      "types": "./dist/needs.d.ts",
+      "import": "./dist/needs.js"
+    },
     "./store": {
       "types": "./dist/store.d.ts",
       "import": "./dist/store.js"

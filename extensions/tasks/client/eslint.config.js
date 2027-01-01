@@ -117,8 +117,8 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/*.ts"],
-    ignores: ["src/*.test.ts"],
+    files: ["src/*.ts", "src/api/**/*.ts", "src/model/**/*.ts"],
+    ignores: ["src/**/*.test.ts", "src/**/*.spec.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
