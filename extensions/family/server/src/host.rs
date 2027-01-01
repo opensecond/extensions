@@ -266,22 +266,7 @@ impl FamilyStorage for MemoryFamilyStorage {
             }
             let id = RoomId::new(guard.next_room_id);
             guard.next_room_id += 1;
-            let room = Room {
-                id,
-                name: "Home".to_owned(),
-                created_at: now,
-                seen_at: None,
-                seen_through: None,
-                project: None,
-                parent: None,
-                task: None,
-                anchor: None,
-                archived_at: None,
-                group_brief: None,
-                group_brief_version: 0,
-                group_brief_updated_by: None,
-                lead_agent_id: None,
-            };
+            let room = Room::new(id, "Home", now);
             guard
                 .rooms
                 .entry(person.to_owned())

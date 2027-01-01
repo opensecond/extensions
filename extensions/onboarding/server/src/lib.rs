@@ -304,6 +304,7 @@ mod tests {
                 suggested_replies: Vec::new(),
                 blocks,
                 queued: false,
+                recalled_from: Vec::new(),
             }
         }
     }

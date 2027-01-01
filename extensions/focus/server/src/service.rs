@@ -1811,11 +1811,10 @@ pub(crate) fn task_sync_rooms(
             })
             .map(|r| r.id)
     });
-    let tree = RoomTree::new(rooms.iter().map(|r| TreeNode {
-        id: r.id,
-        parent: r.parent,
-        task: r.task,
-        anchor: None,
+    let tree = RoomTree::new(rooms.iter().map(|r| {
+        let mut node = TreeNode::new(r.id, r.parent, None);
+        node.task = r.task;
+        node
     }));
     let owner = task_room(&tree, thread, project_room);
     let live = |id: RoomId| rooms.iter().any(|r| r.id == id && !r.archived);

@@ -1723,7 +1723,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 [[package]]
 name = "opensecond-api"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=0fef6f4897d2827b22db35a2d5d37c0da8310c4e#0fef6f4897d2827b22db35a2d5d37c0da8310c4e"
+source = "git+https://github.com/opensecond/opensecond?rev=2e364ff8b2f70e5f97abcf7b088f379e63f73d59#2e364ff8b2f70e5f97abcf7b088f379e63f73d59"
 dependencies = [
  "garde",
  "opensecond-identity",
@@ -1942,7 +1942,7 @@ dependencies = [
 [[package]]
 name = "opensecond-core"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=0fef6f4897d2827b22db35a2d5d37c0da8310c4e#0fef6f4897d2827b22db35a2d5d37c0da8310c4e"
+source = "git+https://github.com/opensecond/opensecond?rev=2e364ff8b2f70e5f97abcf7b088f379e63f73d59#2e364ff8b2f70e5f97abcf7b088f379e63f73d59"
 dependencies = [
  "base64 0.23.1",
  "data-encoding",
@@ -2017,7 +2017,7 @@ dependencies = [
 [[package]]
 name = "opensecond-identity"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=0fef6f4897d2827b22db35a2d5d37c0da8310c4e#0fef6f4897d2827b22db35a2d5d37c0da8310c4e"
+source = "git+https://github.com/opensecond/opensecond?rev=2e364ff8b2f70e5f97abcf7b088f379e63f73d59#2e364ff8b2f70e5f97abcf7b088f379e63f73d59"
 dependencies = [
  "opensecond-runtime-identity",
 ]
@@ -2586,7 +2586,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=0fef6f4897d2827b22db35a2d5d37c0da8310c4e#0fef6f4897d2827b22db35a2d5d37c0da8310c4e"
+source = "git+https://github.com/opensecond/opensecond?rev=2e364ff8b2f70e5f97abcf7b088f379e63f73d59#2e364ff8b2f70e5f97abcf7b088f379e63f73d59"
 dependencies = [
  "futures-util",
  "garde",
@@ -2606,10 +2606,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "garde",
  "http-body-util",
+ "jiff",
  "opensecond-api",
  "opensecond-core",
  "opensecond-plugin-sdk",
+ "regex",
+ "sea-orm",
  "serde",
  "serde_json",
  "thiserror",

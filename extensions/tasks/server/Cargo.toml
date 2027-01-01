@@ -13,9 +13,12 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true, features = ["json"] }
 futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std"] }
 opensecond-api = { workspace = true, features = ["openapi"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
+regex = { workspace = true, features = ["perf", "std", "unicode"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -25,6 +28,7 @@ utoipa-axum = { workspace = true }
 
 [dev-dependencies]
 http-body-util = { workspace = true }
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 
