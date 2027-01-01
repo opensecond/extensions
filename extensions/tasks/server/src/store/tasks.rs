@@ -136,8 +136,8 @@ pub struct ThreadWorkRow {
     pub plan_updated: Option<i64>,
     /// Optional last completed plan step number.
     pub plan_last_step: Option<i32>,
-    /// Optional unplanned turn counter.
-    pub unplanned_turn: Option<i32>,
+    /// Optional timestamp (ms) or counter for the last unplanned turn.
+    pub unplanned_turn: Option<i64>,
     /// Optional session identifier this task was created for.
     pub made_for_session: Option<String>,
     /// Assignee kind (`agent`, `user`, etc.).
@@ -378,8 +378,8 @@ pub struct ThreadWorkPatch {
     pub plan_updated: Option<Option<i64>>,
     /// Updated last plan step number.
     pub plan_last_step: Option<Option<i32>>,
-    /// Updated unplanned turn counter.
-    pub unplanned_turn: Option<Option<i32>>,
+    /// Updated unplanned turn timestamp (ms) or counter.
+    pub unplanned_turn: Option<Option<i64>>,
     /// Updated made-for-session identifier.
     pub made_for_session: Option<Option<String>>,
     /// Updated assignee kind.
@@ -1412,7 +1412,7 @@ fn decode_thread_work(row: &SqlRow) -> Result<ThreadWorkRow, PluginError> {
         verified_requester: row_opt_str(row, "verified_requester")?,
         plan_updated: row_opt_i64(row, "plan_updated")?,
         plan_last_step: row_opt_i32(row, "plan_last_step")?,
-        unplanned_turn: row_opt_i32(row, "unplanned_turn")?,
+        unplanned_turn: row_opt_i64(row, "unplanned_turn")?,
         made_for_session: row_opt_str(row, "made_for_session")?,
         assignee_kind: row_str(row, "assignee_kind")?,
         assignee_agent_id: row_opt_str(row, "assignee_agent_id")?,

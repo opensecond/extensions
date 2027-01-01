@@ -603,7 +603,7 @@ async fn load_child_projections(
                 &child_plan_rows,
                 child.eta.as_deref(),
                 child.plan_updated,
-                child.unplanned_turn.map(i64::from),
+                child.unplanned_turn,
             )
         });
 
@@ -806,14 +806,14 @@ async fn build_thread_detail(
             &plan_rows,
             row.eta.as_deref(),
             row.plan_updated,
-            row.unplanned_turn.map(i64::from),
+            row.unplanned_turn,
         )
     });
     let full_plan = build_full_plan(
         &plan_rows,
         row.eta.as_deref(),
         row.plan_updated,
-        row.unplanned_turn.map(i64::from),
+        row.unplanned_turn,
     );
 
     let stage = work_detail.summary.stage;
