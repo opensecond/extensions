@@ -463,8 +463,10 @@ pub const fn link_kind_str(kind: LinkKind) -> &'static str {
     }
 }
 
-/// Parses a review outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`) into its
-/// normalized outcome name and FSRS-5 [`Rating`].
+/// Parses a review or closed-loop utility feedback outcome (`boost`, `easy`, `good`, `hard`,
+/// `again`, `ignore`, plus Phase 3 `helpful`, `wrong`, `outdated`) into its normalized outcome
+/// name and FSRS-5 [`Rating`], delegating utility feedback outcomes to
+/// `opensecond_memory::mnemonic::feedback_to_fsrs_rating`.
 #[must_use]
 pub fn parse_review_outcome(raw: &str) -> Option<(&'static str, Rating)> {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -474,6 +476,18 @@ pub fn parse_review_outcome(raw: &str) -> Option<(&'static str, Rating)> {
         "hard" => Some(("hard", Rating::Hard)),
         "again" => Some(("again", Rating::Again)),
         "ignore" => Some(("ignore", Rating::Again)),
+        "helpful" => opensecond_memory::mnemonic::feedback_to_fsrs_rating(
+            opensecond_memory::types::FeedbackOutcome::Helpful,
+        )
+        .map(|_| ("helpful", Rating::Good)),
+        "wrong" => opensecond_memory::mnemonic::feedback_to_fsrs_rating(
+            opensecond_memory::types::FeedbackOutcome::Wrong,
+        )
+        .map(|_| ("wrong", Rating::Again)),
+        "outdated" => opensecond_memory::mnemonic::feedback_to_fsrs_rating(
+            opensecond_memory::types::FeedbackOutcome::Outdated,
+        )
+        .map(|_| ("outdated", Rating::Again)),
         _ => None,
     }
 }
