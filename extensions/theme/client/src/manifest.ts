@@ -1,7 +1,19 @@
-import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import {
+  validateClientManifest,
+  type ClientActivationEvent,
+  type ClientCapability,
+  type ClientPluginManifest,
+  type ClientUiSlotDecl,
+} from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Theme client extension. */
 export const THEME_PLUGIN_ID = "theme";
+
+/** Canonical Desktop UI slot declarations for the Theme extension. */
+export const THEME_DESKTOP_UI_SLOTS: readonly ClientUiSlotDecl[] = [];
+
+/** Canonical lazy activation events for the Theme Desktop extension. */
+export const THEME_DESKTOP_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel", "onEvent:theme.*"];
 
 const DEFAULT_THEME_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
 
@@ -32,4 +44,19 @@ export function createThemeManifest(overrides?: Partial<ClientPluginManifest>): 
     defaultEnabled: overrides?.defaultEnabled ?? BASE_THEME_MANIFEST.defaultEnabled,
     activationEvents: [...(overrides?.activationEvents ?? DEFAULT_THEME_ACTIVATION_EVENTS)],
   };
+}
+
+/** Creates the canonical Desktop manifest for `@opensecond/ext-theme`. */
+export function createThemeDesktopManifest(overrides?: Partial<ClientPluginManifest>): ClientPluginManifest {
+  const manifest = createThemeManifest({
+    platforms: ["desktop"],
+    serverManaged: true,
+    defaultEnabled: true,
+    capabilities: ["lifecycle", "services", "events"],
+    ...(THEME_DESKTOP_UI_SLOTS.length > 0 ? { uiSlots: THEME_DESKTOP_UI_SLOTS } : {}),
+    activationEvents: THEME_DESKTOP_ACTIVATION_EVENTS,
+    ...overrides,
+  });
+  validateClientManifest(manifest);
+  return manifest;
 }

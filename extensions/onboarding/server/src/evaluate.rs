@@ -1,4 +1,7 @@
-//! Pure 9-step First Steps evaluator combining live workspace readiness with stored overrides.
+//! Pure extension-aware First Steps evaluator combining live workspace readiness with stored
+//! overrides.
+
+use std::fmt;
 
 use opensecond_api::onboarding::{
     HostingMode, OnboardingStage, OnboardingStateResponse, OnboardingStepId, OnboardingStepState,
@@ -8,18 +11,60 @@ use opensecond_plugin_sdk::WorkspaceReadinessSnapshot;
 
 use crate::store::{StepOverride, StoredOnboardingState};
 
-/// Evaluates all 9 First Steps cleanly with zero side effects.
+/// Read-only check reporting whether a given microkernel extension is currently enabled.
+pub trait EnabledPluginCheck: fmt::Debug + Send + Sync {
+    /// Returns `true` when the extension identified by `plugin_id` is enabled.
+    fn is_plugin_enabled(&self, plugin_id: &str) -> bool;
+}
+
+/// Default [`EnabledPluginCheck`] treating every extension as enabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AllPluginsEnabled;
+
+impl EnabledPluginCheck for AllPluginsEnabled {
+    fn is_plugin_enabled(&self, _plugin_id: &str) -> bool {
+        true
+    }
+}
+
+/// Returns the owning extension id required for `id` to appear in the First Steps checklist, or
+/// `None` when the step belongs to Core itself.
+#[must_use]
+pub(crate) const fn required_plugin(id: OnboardingStepId) -> Option<&'static str> {
+    match id {
+        OnboardingStepId::FirstTask | OnboardingStepId::Goals => Some("tasks"),
+        OnboardingStepId::Memory => Some("memory"),
+        OnboardingStepId::ConnectAi
+        | OnboardingStepId::ConnectApps
+        | OnboardingStepId::MeetAgents
+        | OnboardingStepId::HostingDevices
+        | OnboardingStepId::PhoneApp
+        | OnboardingStepId::Spaces => None,
+    }
+}
+
+/// Returns `true` when `id` is active under `enabled`.
+#[must_use]
+pub(crate) fn is_step_enabled(id: OnboardingStepId, enabled: &dyn EnabledPluginCheck) -> bool {
+    required_plugin(id).is_none_or(|plugin_id| enabled.is_plugin_enabled(plugin_id))
+}
+
+/// Evaluates all enabled First Steps cleanly with zero side effects.
 ///
 /// Live readiness always overrides any prior `skip` or `ack` override.
 pub(crate) fn evaluate(
     snap: &WorkspaceReadinessSnapshot,
     stored: &StoredOnboardingState,
+    enabled: &dyn EnabledPluginCheck,
 ) -> OnboardingStateResponse {
     let steps: Vec<OnboardingStepState> = OnboardingStepId::ALL
         .into_iter()
+        .filter(|&id| is_step_enabled(id, enabled))
         .map(|id| evaluate_step(id, snap, stored.step_overrides.get(&id).copied()))
         .collect();
 
+    let total_count = count_steps(&steps, |_| true);
+    let required_total_count = count_steps(&steps, |step| !step.optional);
     let done_count = count_steps(&steps, |step| step.status == OnboardingStepStatus::Done);
     let required_done_count = count_steps(&steps, |step| {
         !step.optional && step.status == OnboardingStepStatus::Done
@@ -38,20 +83,22 @@ pub(crate) fn evaluate(
             .map(|step| step.id)
     };
 
+    let first_task_active = is_step_enabled(OnboardingStepId::FirstTask, enabled);
     let connect_ai_done = is_step_done(&steps, OnboardingStepId::ConnectAi);
     let first_task_done = is_step_done(&steps, OnboardingStepId::FirstTask);
-    let stage = if dismissed || completed || (connect_ai_done && first_task_done) {
-        OnboardingStage::Active
-    } else {
-        OnboardingStage::New
-    };
+    let stage =
+        if dismissed || completed || (connect_ai_done && (!first_task_active || first_task_done)) {
+            OnboardingStage::Active
+        } else {
+            OnboardingStage::New
+        };
 
     OnboardingStateResponse {
         stage,
         done_count,
-        total_count: OnboardingStepId::TOTAL_COUNT,
+        total_count,
         required_done_count,
-        required_total_count: OnboardingStepId::REQUIRED_COUNT,
+        required_total_count,
         next_step_id,
         dismissed,
         completed,

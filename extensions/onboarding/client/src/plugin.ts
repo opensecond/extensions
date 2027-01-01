@@ -6,7 +6,7 @@ import {
   type ClientPluginManifest,
   type HostHttpClient,
 } from "@opensecond/client-kernel";
-import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "./manifest.js";
+import { ONBOARDING_PAGE_ROUTE_ID, ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "./manifest.js";
 import { createOnboardingStore, type OnboardingStore } from "./store.js";
 
 /** Lazy UI slot loader contributed by a host shell to the Onboarding extension. */
@@ -15,12 +15,19 @@ export interface OnboardingExtensionSlotRegistration<TComponent = unknown> {
   readonly loader: () => Promise<{ default: TComponent }>;
 }
 
+/** Optional lazy route loaders contributed by a host shell to the Onboarding extension. */
+export interface OnboardingExtensionRouteLoaders<TRoute = unknown> {
+  readonly [ONBOARDING_PAGE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [routeId: string]: (() => Promise<{ default: TRoute }>) | undefined;
+}
+
 /** Platform-specific adapters injected when constructing the Onboarding [`ClientPlugin`]. */
-export interface OnboardingExtensionAdapters<TSlot = unknown> {
+export interface OnboardingExtensionAdapters<TSlot = unknown, TRoute = unknown> {
   readonly manifest?: Partial<ClientPluginManifest>;
   readonly store?: OnboardingStore;
   readonly getHttp?: (ctx: ClientPluginContext) => HostHttpClient | undefined;
   readonly slots?: readonly OnboardingExtensionSlotRegistration<TSlot>[];
+  readonly routeLoaders?: OnboardingExtensionRouteLoaders<TRoute>;
   readonly onBoot?: (ctx: ClientPluginContext) => void | Promise<void>;
   readonly onForeground?: (ctx: ClientPluginContext) => void | Promise<void>;
   readonly onServerChange?: (ctx: ClientPluginContext) => void | Promise<void>;
@@ -28,7 +35,9 @@ export interface OnboardingExtensionAdapters<TSlot = unknown> {
 }
 
 /** Creates the framework-neutral Onboarding extension wired to host adapters and live event refreshes. */
-export function createOnboardingExtension<TSlot = unknown>(adapters?: OnboardingExtensionAdapters<TSlot>): ClientPlugin {
+export function createOnboardingExtension<TSlot = unknown, TRoute = unknown>(
+  adapters?: OnboardingExtensionAdapters<TSlot, TRoute>,
+): ClientPlugin {
   const manifest = createOnboardingManifest(adapters?.manifest);
   const store = adapters?.store ?? createOnboardingStore();
   const resolveHttp = (ctx: ClientPluginContext): HostHttpClient | undefined =>
@@ -70,6 +79,12 @@ export function createOnboardingExtension<TSlot = unknown>(adapters?: Onboarding
         ctx.addDisposable(() => {
           ctx.unregisterSlot(slot.slotId);
         });
+      }
+      for (const route of manifest.routes ?? []) {
+        const routeLoader = adapters?.routeLoaders?.[route.routeId];
+        if (routeLoader) {
+          ctx.addDisposable(ctx.registerRoute(route.routeId, routeLoader));
+        }
       }
     },
   };

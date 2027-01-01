@@ -33,6 +33,9 @@ const CORE_RESTRICTED_MESSAGE =
 const DESKTOP_RESTRICTED_MESSAGE =
   "Desktop views in ext-memory may only import react, @opensecond/{api-types,client-kernel,design-tokens}, and local modules.";
 
+const MOBILE_RESTRICTED_MESSAGE =
+  "Mobile views in ext-memory may only import react, @opensecond/{api-types,client-kernel,design-tokens}, and local modules (no DOM, CSS, react-native, expo, Electron, or Node imports).";
+
 const SHARED_UI_FORBIDDEN_PATHS = [
   ...NODE_BUILTINS,
   "react-dom",
@@ -153,6 +156,58 @@ export default defineConfig([
               message: DESKTOP_RESTRICTED_MESSAGE,
             },
           ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/mobile/**/*.{ts,tsx}"],
+    ignores: ["src/mobile/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: SHARED_UI_FORBIDDEN_PATHS.map((name) => ({
+            name,
+            message: MOBILE_RESTRICTED_MESSAGE,
+          })),
+          patterns: [
+            {
+              group: SHARED_UI_FORBIDDEN_PATTERNS,
+              message: MOBILE_RESTRICTED_MESSAGE,
+            },
+          ],
+        },
+      ],
+      "no-restricted-globals": [
+        "error",
+        {
+          name: "Buffer",
+          message: "Use Uint8Array instead of Buffer for Hermes and browser compatibility.",
+        },
+        {
+          name: "window",
+          message: "DOM globals are forbidden in ext-memory mobile views.",
+        },
+        {
+          name: "document",
+          message: "DOM globals are forbidden in ext-memory mobile views.",
+        },
+        {
+          name: "localStorage",
+          message: "Use injected HostStorage instead of localStorage in ext-memory mobile views.",
+        },
+        {
+          name: "sessionStorage",
+          message: "Use injected HostStorage instead of sessionStorage in ext-memory mobile views.",
+        },
+        {
+          name: "navigator",
+          message: "DOM globals are forbidden in ext-memory mobile views.",
+        },
+        {
+          name: "HTMLElement",
+          message: "DOM globals are forbidden in ext-memory mobile views.",
         },
       ],
     },

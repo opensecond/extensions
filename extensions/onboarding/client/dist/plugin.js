@@ -1,5 +1,5 @@
 import { HOST_HTTP_TOKEN, } from "@opensecond/client-kernel";
-import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "./manifest.js";
+import { ONBOARDING_PAGE_ROUTE_ID, ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "./manifest.js";
 import { createOnboardingStore } from "./store.js";
 /** Creates the framework-neutral Onboarding extension wired to host adapters and live event refreshes. */
 export function createOnboardingExtension(adapters) {
@@ -40,6 +40,12 @@ export function createOnboardingExtension(adapters) {
                 ctx.addDisposable(() => {
                     ctx.unregisterSlot(slot.slotId);
                 });
+            }
+            for (const route of manifest.routes ?? []) {
+                const routeLoader = adapters?.routeLoaders?.[route.routeId];
+                if (routeLoader) {
+                    ctx.addDisposable(ctx.registerRoute(route.routeId, routeLoader));
+                }
             }
         },
     };

@@ -276,6 +276,10 @@ impl MemoryService {
         self.inner.persistence.get().is_some()
     }
 
+    pub(crate) fn plugin_store(&self) -> Option<opensecond_plugin_sdk::PluginStoreHandle> {
+        self.inner.persistence.get().map(MemoryPersistence::store)
+    }
+
     pub(crate) fn health(&self) -> PluginHealth {
         if !self.is_initialized() {
             return PluginHealth::degraded("Memory plugin has not completed initialization");

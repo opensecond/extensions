@@ -1,4 +1,14 @@
-export { MEMORY_PLUGIN_ID, createMemoryManifest } from "./manifest.js";
+export {
+  MEMORY_DESKTOP_ACTIVATION_EVENTS,
+  MEMORY_DESKTOP_ROUTES,
+  MEMORY_DESKTOP_ROUTE_IDS,
+  MEMORY_DESKTOP_UI_SLOTS,
+  MEMORY_PAGE_ROUTE_ID,
+  MEMORY_PLUGIN_ID,
+  createMemoryDesktopManifest,
+  createMemoryManifest,
+  type MemoryDesktopRouteId,
+} from "./manifest.js";
 export { createMemoryClient, type MemoryClient } from "./api.js";
 export {
   filterVisibleMemoryCues,
@@ -18,7 +28,12 @@ export {
   type MemoryStatusTone,
 } from "./model.js";
 export { createMemorySummaryStore, type MemorySummarySnapshot, type MemorySummaryStore } from "./store.js";
-export { createMemoryExtension, type MemoryExtensionAdapters, type MemoryExtensionSlotRegistration } from "./plugin.js";
+export {
+  createMemoryExtension,
+  type MemoryExtensionAdapters,
+  type MemoryExtensionRouteLoaders,
+  type MemoryExtensionSlotRegistration,
+} from "./plugin.js";
 export {
   MEMORY_VIEW_ACTIONS,
   buildMemoryDeclarativeView,
@@ -27,3 +42,31 @@ export {
   type MemoryViewActionId,
   type MemoryViewState,
 } from "./view.js";
+export {
+  CantKeepEarly,
+  aboutYouTitle,
+  cantKeepEarly,
+  categoryChips,
+  changeProblem,
+  createLearningFoldStore,
+  decideBy,
+  factGroups,
+  forgetEverywhere,
+  groupsShown,
+  learningFold,
+  lessonText,
+  lessonsToReview,
+  otherKey,
+  searchPlaceholder,
+  stillOnTrial,
+  toConfirm,
+  toConfirmFooter,
+  trialsShown,
+  whyIKnow,
+  withChange,
+  type CategoryChip,
+  type FactCategoryIconName,
+  type FactGroup,
+  type LearningFoldState,
+  type LearningFoldStore,
+} from "./aboutYou.js";

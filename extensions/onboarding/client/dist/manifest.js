@@ -1,5 +1,25 @@
+import { validateClientManifest, } from "@opensecond/client-kernel";
 /** Canonical identifier for the Onboarding client extension. */
 export const ONBOARDING_PLUGIN_ID = "onboarding";
+/** Canonical route identifiers for Desktop surfaces owned by the Onboarding extension. */
+export const ONBOARDING_DESKTOP_ROUTE_IDS = {
+    page: "onboarding.page",
+};
+/** Canonical route identifier for the Desktop Setup Wizard page (`"onboarding.page"`). */
+export const ONBOARDING_PAGE_ROUTE_ID = ONBOARDING_DESKTOP_ROUTE_IDS.page;
+/** Manifest route and deep-link alias declarations for Onboarding Desktop screens. */
+export const ONBOARDING_DESKTOP_ROUTES = [
+    { routeId: ONBOARDING_DESKTOP_ROUTE_IDS.page, title: "Setup Wizard", presentation: "screen", aliases: ["onboarding"] },
+];
+/** Canonical Desktop UI slot declarations for the Onboarding extension. */
+export const ONBOARDING_DESKTOP_UI_SLOTS = [];
+/** Canonical lazy activation events for the Onboarding Desktop extension. */
+export const ONBOARDING_DESKTOP_ACTIVATION_EVENTS = [
+    "onSlot:settings_panel",
+    "onSlot:sidebar_section",
+    "onEvent:onboarding.*",
+    ...ONBOARDING_DESKTOP_ROUTES.map((route) => `onRoute:${route.routeId}`),
+];
 const DEFAULT_ONBOARDING_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events"];
 const DEFAULT_ONBOARDING_ACTIVATION_EVENTS = ["onSlot:settings_panel", "onSlot:sidebar_section"];
 const BASE_ONBOARDING_MANIFEST = {
@@ -26,4 +46,19 @@ export function createOnboardingManifest(overrides) {
         defaultEnabled: overrides?.defaultEnabled ?? BASE_ONBOARDING_MANIFEST.defaultEnabled,
         activationEvents: [...(overrides?.activationEvents ?? DEFAULT_ONBOARDING_ACTIVATION_EVENTS)],
     };
+}
+/** Creates the canonical Desktop manifest for `@opensecond/ext-onboarding` with route and deep-link alias declarations. */
+export function createOnboardingDesktopManifest(overrides) {
+    const manifest = createOnboardingManifest({
+        platforms: ["desktop"],
+        serverManaged: true,
+        defaultEnabled: true,
+        capabilities: ["lifecycle", "services", "events", "routes"],
+        ...(ONBOARDING_DESKTOP_UI_SLOTS.length > 0 ? { uiSlots: ONBOARDING_DESKTOP_UI_SLOTS } : {}),
+        routes: ONBOARDING_DESKTOP_ROUTES,
+        activationEvents: ONBOARDING_DESKTOP_ACTIVATION_EVENTS,
+        ...overrides,
+    });
+    validateClientManifest(manifest);
+    return manifest;
 }

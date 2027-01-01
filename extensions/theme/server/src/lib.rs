@@ -19,13 +19,16 @@ use opensecond_api::paths;
 use opensecond_plugin_sdk::{
     Capability, HookKind, KernelEventPublisher, MigrationMeta, OpenSecondPlugin, PluginContext,
     PluginError, PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
-    PluginToolRegistrar, UiSlotDecl,
+    PluginStoreHandle, PluginToolRegistrar, UiSlotDecl,
 };
 
 use crate::storage::ThemeTelemetryStore;
 
 pub use crate::service::{THEME_KEY, ThemeError, ThemeService, page};
-pub use crate::storage::{MemoryThemeStorage, ThemeStorage, ThemeStorageError};
+pub use crate::storage::{
+    MemoryThemeStorage, NoThemeLogSink, PluginThemeStorage, ThemeLogSink, ThemeStorage,
+    ThemeStorageError,
+};
 
 /// Canonical plugin identifier for Theme & Appearance.
 pub const THEME_PLUGIN_ID: &str = "theme";
@@ -77,6 +80,7 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_theme_tables.sql")
 #[derive(Debug, Default)]
 struct ThemePluginInner {
     initialized: AtomicBool,
+    plugin_store: OnceLock<PluginStoreHandle>,
     service: OnceLock<ThemeService>,
     telemetry: OnceLock<(ThemeTelemetryStore, Option<KernelEventPublisher>)>,
 }
@@ -99,8 +103,13 @@ impl ThemePluginState {
         drop(self.inner.service.set(service));
     }
 
+    pub(crate) fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
+    }
+
     fn init(&self, ctx: &PluginContext) {
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             let telemetry_store = ThemeTelemetryStore::new(store.clone());
             let events = ctx.event_publisher().ok().cloned();
             if let Some(service) = self.inner.service.get() {
@@ -142,6 +151,12 @@ impl ThemePlugin {
     #[must_use]
     pub fn service(&self) -> Option<&ThemeService> {
         self.state.service()
+    }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
     }
 }
 
@@ -199,6 +214,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct MockStore {
         rows: Mutex<Vec<SqlRow>>,
+        settings: Mutex<std::collections::BTreeMap<String, Value>>,
     }
 
     impl PluginStorageBackend for MockStore {
@@ -259,21 +275,30 @@ mod tests {
 
         fn get_setting<'a>(
             &'a self,
-            _key: &'a str,
+            key: &'a str,
         ) -> BoxFuture<'a, Result<Option<Value>, PluginError>> {
-            Box::pin(async { Ok(None) })
+            let key = key.to_owned();
+            Box::pin(async move { Ok(self.settings.lock().unwrap().get(&key).cloned()) })
         }
 
         fn set_setting<'a>(
             &'a self,
-            _key: &'a str,
-            _value: Value,
+            key: &'a str,
+            value: Value,
         ) -> BoxFuture<'a, Result<(), PluginError>> {
-            Box::pin(async { Ok(()) })
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.settings.lock().unwrap().insert(key, value);
+                Ok(())
+            })
         }
 
-        fn delete_setting<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
-            Box::pin(async { Ok(()) })
+        fn delete_setting<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.settings.lock().unwrap().remove(&key);
+                Ok(())
+            })
         }
     }
 
@@ -299,6 +324,7 @@ mod tests {
     async fn init_and_change_record_telemetry_and_transition_health() {
         let plugin = ThemePlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let store = Arc::new(MockStore::default());
         let ctx = PluginContext::builder(THEME_MANIFEST.clone())
@@ -310,16 +336,20 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        let captured = plugin
+            .plugin_store()
+            .expect("plugin_store captured in init");
 
-        let mem = Arc::new(MemoryThemeStorage::new());
+        let storage = Arc::new(PluginThemeStorage::from_plugin_store(captured));
         let svc = ThemeService::new(
-            mem,
+            storage,
             Arc::new(ManualClock::new("2026-10-21T10:00:00Z".parse().unwrap())),
         );
         plugin.bind_service(svc.clone());
         svc.change(&json!({ "preset": "blue" }), false)
             .await
             .unwrap();
+        assert_eq!(svc.choice().await.unwrap().preset, "blue");
         let telemetry = ThemeTelemetryStore::new(ctx.plugin_store().unwrap().clone());
         assert_eq!(telemetry.count().await.unwrap(), 1);
     }

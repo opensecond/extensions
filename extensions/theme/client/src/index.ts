@@ -1,4 +1,10 @@
-export { THEME_PLUGIN_ID, createThemeManifest } from "./manifest.js";
+export {
+  THEME_DESKTOP_ACTIVATION_EVENTS,
+  THEME_DESKTOP_UI_SLOTS,
+  THEME_PLUGIN_ID,
+  createThemeDesktopManifest,
+  createThemeManifest,
+} from "./manifest.js";
 export { createThemeClient, type ThemeClient } from "./api.js";
 export {
   THEME_APPEARANCES,
