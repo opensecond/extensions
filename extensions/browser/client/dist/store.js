@@ -1,4 +1,34 @@
 import { createBrowserClient } from "./api.js";
+/** Storage key used to persist this device's stable browser control identifier. */
+export const BROWSER_DEVICE_STORAGE_KEY = "opensecond.browserDevice";
+/**
+ * Creates a memoized async resolver returning this device's persisted browser identifier,
+ * generating and persisting a new UUID on first access when absent.
+ */
+export function createBrowserDeviceIdResolver(storage, generateUuid, key = BROWSER_DEVICE_STORAGE_KEY) {
+    let known = null;
+    return () => {
+        if (known === null) {
+            const pending = storage
+                .getItem(key)
+                .then(async (held) => {
+                if (held)
+                    return held;
+                const id = generateUuid();
+                await storage.setItem(key, id);
+                return id;
+            })
+                .catch((error) => {
+                if (known === pending) {
+                    known = null;
+                }
+                throw error;
+            });
+            known = pending;
+        }
+        return known;
+    };
+}
 const FALLBACK_ERROR_MESSAGE = "Failed to load Browser session";
 /** Creates a per-device deduplicating, generation-guarded store for remote Browser sessions. */
 export function createBrowserSessionStore(getHttp) {

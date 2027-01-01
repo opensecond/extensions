@@ -10,12 +10,19 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import {
   BROWSER_CONTROL_MODE,
+  BROWSER_DESKTOP_ACTIVATION_EVENTS,
+  BROWSER_DESKTOP_ROUTES,
+  BROWSER_DESKTOP_ROUTE_IDS,
+  BROWSER_DEVICE_STORAGE_KEY,
   BROWSER_OWNER_CONTROL,
+  BROWSER_PAGE_ROUTE_ID,
   BROWSER_PLUGIN_ID,
   BROWSER_ROUTE_ID,
   BROWSER_VIEW_MODE,
   browserFramePath,
   createBrowserClient,
+  createBrowserDesktopManifest,
+  createBrowserDeviceIdResolver,
   createBrowserExtension,
   createBrowserManifest,
   createBrowserSessionStore,
@@ -29,6 +36,7 @@ import {
   isBrowserSessionAvailable,
   isBrowserSessionInteractive,
   isBrowserWaitingOnOwner,
+  type BrowserDeviceStorage,
 } from "./index.js";
 
 function makeSession(overrides?: Partial<BrowserSession>): BrowserSession {
@@ -111,6 +119,38 @@ describe("manifest", () => {
         routes: [{ routeId: BROWSER_ROUTE_ID, title: "Browser" }],
       }),
     ).toThrow(ManifestValidationError);
+  });
+
+  it("produces a valid canonical Desktop manifest with route aliases and lazy activation events", () => {
+    expect(BROWSER_DESKTOP_ROUTE_IDS).toEqual({ page: "browser.page" });
+    expect(BROWSER_PAGE_ROUTE_ID).toBe("browser.page");
+    expect(BROWSER_DESKTOP_ROUTES).toEqual([
+      { routeId: "browser.page", title: "Live Browser", presentation: "screen", aliases: ["browser"] },
+    ]);
+    expect(BROWSER_DESKTOP_ACTIVATION_EVENTS).toEqual(["onRoute:browser.page"]);
+
+    const desktopManifest = createBrowserDesktopManifest();
+    expect(desktopManifest).toEqual({
+      id: "browser",
+      name: "Browser",
+      version: "0.1.0",
+      description: "Live remote browser viewing and interactive handoff controls.",
+      platforms: ["desktop"],
+      capabilities: ["ui_slots", "lifecycle", "services", "events", "routes"],
+      routes: BROWSER_DESKTOP_ROUTES,
+      activationEvents: ["onRoute:browser.page"],
+      serverManaged: true,
+      defaultEnabled: true,
+    });
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+
+    const overridden = createBrowserDesktopManifest({
+      activationEvents: ["onRoute:browser.page", "onRoute:browser.page", "onEvent:browser.*"],
+      defaultEnabled: false,
+    });
+    expect(overridden.activationEvents).toEqual(["onRoute:browser.page", "onEvent:browser.*"]);
+    expect(overridden.defaultEnabled).toBe(false);
+    expect(createBrowserDesktopManifest().activationEvents).toEqual(["onRoute:browser.page"]);
   });
 });
 
@@ -340,6 +380,68 @@ describe("store", () => {
   });
 });
 
+describe("createBrowserDeviceIdResolver", () => {
+  it("reuses an existing persisted device ID without generating or rewriting", async () => {
+    const getItem = vi.fn<BrowserDeviceStorage["getItem"]>().mockResolvedValue("persisted-uuid");
+    const setItem = vi.fn<BrowserDeviceStorage["setItem"]>().mockResolvedValue(undefined);
+    const generateUuid = vi.fn(() => "fresh-uuid");
+
+    const resolveDeviceId = createBrowserDeviceIdResolver({ getItem, setItem }, generateUuid);
+
+    await expect(resolveDeviceId()).resolves.toBe("persisted-uuid");
+    await expect(resolveDeviceId()).resolves.toBe("persisted-uuid");
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(getItem).toHaveBeenCalledWith(BROWSER_DEVICE_STORAGE_KEY);
+    expect(generateUuid).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("generates and persists a new UUID once when absent and respects a custom key", async () => {
+    const getItem = vi.fn<BrowserDeviceStorage["getItem"]>().mockResolvedValue(null);
+    const setItem = vi.fn<BrowserDeviceStorage["setItem"]>().mockResolvedValue(undefined);
+    const generateUuid = vi.fn(() => "generated-uuid-1");
+
+    const resolveDeviceId = createBrowserDeviceIdResolver({ getItem, setItem }, generateUuid, "custom.browser.device");
+
+    await expect(resolveDeviceId()).resolves.toBe("generated-uuid-1");
+    await expect(resolveDeviceId()).resolves.toBe("generated-uuid-1");
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(getItem).toHaveBeenCalledWith("custom.browser.device");
+    expect(generateUuid).toHaveBeenCalledTimes(1);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(setItem).toHaveBeenCalledWith("custom.browser.device", "generated-uuid-1");
+  });
+
+  it("memoizes concurrent calls and retries cleanly after a transient storage failure", async () => {
+    const gate = deferred<string | null>();
+    const getItem = vi.fn<BrowserDeviceStorage["getItem"]>().mockReturnValueOnce(gate.promise);
+    const setItem = vi.fn<BrowserDeviceStorage["setItem"]>().mockResolvedValue(undefined);
+    const generateUuid = vi.fn(() => "concurrent-uuid");
+
+    const resolveDeviceId = createBrowserDeviceIdResolver({ getItem, setItem }, generateUuid);
+    const p1 = resolveDeviceId();
+    const p2 = resolveDeviceId();
+    expect(p1).toBe(p2);
+
+    gate.resolve(null);
+    await expect(Promise.all([p1, p2])).resolves.toEqual(["concurrent-uuid", "concurrent-uuid"]);
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(generateUuid).toHaveBeenCalledTimes(1);
+    expect(setItem).toHaveBeenCalledTimes(1);
+
+    const flakyGet = vi
+      .fn<BrowserDeviceStorage["getItem"]>()
+      .mockRejectedValueOnce(new Error("storage offline"))
+      .mockResolvedValueOnce("recovered-uuid");
+    const flakySet = vi.fn<BrowserDeviceStorage["setItem"]>().mockResolvedValue(undefined);
+    const flakyResolver = createBrowserDeviceIdResolver({ getItem: flakyGet, setItem: flakySet }, () => "unused");
+
+    await expect(flakyResolver()).rejects.toThrow("storage offline");
+    await expect(flakyResolver()).resolves.toBe("recovered-uuid");
+    expect(flakyGet).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("createBrowserExtension kernel integration", () => {
   it("registers slots and Browser route, refreshes targeted and broadcast browser events, resets on server_change/sign_out, and cleans up on unregister", async () => {
     const s1 = makeSession({ user: "one" });
@@ -444,5 +546,31 @@ describe("createBrowserExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledWith("/api/browser/session", { query: { device: "desk-1" } });
     expect(kernel.unregisterPlugin(BROWSER_PLUGIN_ID)).toBe(true);
+  });
+
+  it("registers Desktop browser.page route via routeLoaders and routeLoader and cleans up on unregister", async () => {
+    const desktopPageComponent = { name: "DesktopBrowserPage" };
+    const kernelA = createClientKernel({ platform: "desktop" });
+
+    const pluginA = createBrowserExtension({
+      manifest: createBrowserDesktopManifest(),
+      routeLoaders: {
+        [BROWSER_PAGE_ROUTE_ID]: () => Promise.resolve({ default: desktopPageComponent }),
+      },
+    });
+    expect(kernelA.registerPlugin(pluginA)).toBe(true);
+    expect(await kernelA.resolveRoute(BROWSER_PAGE_ROUTE_ID)?.loader()).toEqual({ default: desktopPageComponent });
+    expect(kernelA.unregisterPlugin(BROWSER_PLUGIN_ID)).toBe(true);
+    expect(kernelA.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeUndefined();
+
+    const kernelB = createClientKernel({ platform: "desktop" });
+    const pluginB = createBrowserExtension({
+      manifest: createBrowserDesktopManifest(),
+      routeLoader: () => Promise.resolve({ default: desktopPageComponent }),
+    });
+    expect(kernelB.registerPlugin(pluginB)).toBe(true);
+    expect(await kernelB.resolveRoute(BROWSER_PAGE_ROUTE_ID)?.loader()).toEqual({ default: desktopPageComponent });
+    expect(kernelB.unregisterPlugin(BROWSER_PLUGIN_ID)).toBe(true);
+    expect(kernelB.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeUndefined();
   });
 });

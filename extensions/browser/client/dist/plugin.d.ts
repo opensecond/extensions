@@ -1,4 +1,5 @@
 import { type ClientPlugin, type ClientPluginContext, type ClientPluginHooks, type ClientPluginManifest, type HostHttpClient } from "@opensecond/client-kernel";
+import { BROWSER_PAGE_ROUTE_ID, BROWSER_ROUTE_ID } from "./manifest.js";
 import { type BrowserSessionStore } from "./store.js";
 /** Lazy UI slot loader contributed by a host shell to the Browser extension. */
 export interface BrowserExtensionSlotRegistration<TComponent = unknown> {
@@ -6,6 +7,18 @@ export interface BrowserExtensionSlotRegistration<TComponent = unknown> {
     readonly loader: () => Promise<{
         default: TComponent;
     }>;
+}
+/** Optional lazy route loaders contributed by a host shell to the Browser extension. */
+export interface BrowserExtensionRouteLoaders<TRoute = unknown> {
+    readonly [BROWSER_ROUTE_ID]?: () => Promise<{
+        default: TRoute;
+    }>;
+    readonly [BROWSER_PAGE_ROUTE_ID]?: () => Promise<{
+        default: TRoute;
+    }>;
+    readonly [routeId: string]: (() => Promise<{
+        default: TRoute;
+    }>) | undefined;
 }
 /** Platform-specific adapters injected when constructing the Browser [`ClientPlugin`]. */
 export interface BrowserExtensionAdapters<TSlot = unknown, TRoute = unknown> {
@@ -17,6 +30,7 @@ export interface BrowserExtensionAdapters<TSlot = unknown, TRoute = unknown> {
     readonly routeLoader?: () => Promise<{
         default: TRoute;
     }>;
+    readonly routeLoaders?: BrowserExtensionRouteLoaders<TRoute>;
     readonly onBoot?: ClientPluginHooks["onBoot"];
     readonly onForeground?: ClientPluginHooks["onForeground"];
     readonly onBackground?: ClientPluginHooks["onBackground"];

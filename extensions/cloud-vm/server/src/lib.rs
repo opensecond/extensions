@@ -21,14 +21,15 @@ use std::sync::{Arc, OnceLock};
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
     Capability, HookKind, OpenSecondPlugin, PluginContext, PluginError, PluginHealth,
-    PluginManifest, PluginRouter, PluginSlotKind, UiSlotDecl,
+    PluginManifest, PluginRouter, PluginSlotKind, PluginStoreHandle, UiSlotDecl,
 };
 
 pub use crate::cloud_vm::{CloudVmError, CloudVmService};
 pub use crate::host::{
     CloudVmStorage, MemoryCloudVmStorage, MemoryProvisioningStorage, NoProvisioningLivePublisher,
-    NoStateChangeNotifier, NoTransferCodeMinter, ProvisioningLivePublisher, ProvisioningStorage,
-    ProvisioningStorageError, StateChangeNotifier, TransferCodeMinter,
+    NoStateChangeNotifier, NoTransferCodeMinter, PluginCloudVmStorage, PluginProvisioningStorage,
+    ProvisioningLivePublisher, ProvisioningStorage, ProvisioningStorageError, StateChangeNotifier,
+    TransferCodeMinter,
 };
 pub use crate::service::{
     ProvisioningConfig, ProvisioningDeps, ProvisioningError, ProvisioningService,
@@ -38,7 +39,7 @@ pub use opensecond_provisioner::OrchestratorConfig;
 /// Canonical plugin identifier for Provisioning & Cloud VM.
 pub const PROVISIONING_PLUGIN_ID: &str = "provisioning";
 
-const CAPABILITIES: &[Capability] = &[Capability::RegisterRoutes];
+const CAPABILITIES: &[Capability] = &[Capability::RegisterRoutes, Capability::PluginStorage];
 
 const HOOKS: &[HookKind] = &[];
 
@@ -72,6 +73,7 @@ pub const PROVISIONING_MANIFEST: PluginManifest = PluginManifest {
 #[derive(Debug, Default)]
 struct PluginInner {
     initialized: AtomicBool,
+    plugin_store: OnceLock<PluginStoreHandle>,
     provisioning: OnceLock<ProvisioningService>,
     cloud_vm: OnceLock<CloudVmService>,
 }
@@ -96,8 +98,15 @@ impl ProvisioningPluginState {
         self.inner.cloud_vm.get()
     }
 
-    fn mark_initialized(&self) {
+    fn init(&self, ctx: &PluginContext) {
+        if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
+        }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn is_initialized(&self) -> bool {
@@ -138,6 +147,12 @@ impl ProvisioningPlugin {
     pub fn cloud_vm(&self) -> Option<&CloudVmService> {
         self.state.cloud_vm()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for ProvisioningPlugin {
@@ -149,8 +164,8 @@ impl OpenSecondPlugin for ProvisioningPlugin {
         Some(self)
     }
 
-    fn init<'a>(&'a self, _ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
-        self.state.mark_initialized();
+    fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
+        self.state.init(ctx);
         Box::pin(async { Ok(()) })
     }
 
@@ -178,9 +193,124 @@ impl OpenSecondPlugin for ProvisioningPlugin {
 
 #[cfg(test)]
 mod tests {
-    use opensecond_plugin_sdk::{PluginHealthStatus, is_valid_plugin_id};
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, PoisonError};
+
+    use opensecond_api::provisioning::{
+        ProvisionProvider, ProvisionRunSnapshot, ProvisionSpecSummary, ProvisionStage,
+    };
+    use opensecond_plugin_sdk::{
+        PluginHealthStatus, PluginStorageBackend, SqlParam, SqlRow, is_valid_plugin_id,
+    };
+    use serde_json::{Value, json};
 
     use super::*;
+
+    #[derive(Debug, Default)]
+    struct MockSettingsStore {
+        settings: Mutex<BTreeMap<String, Value>>,
+    }
+
+    impl PluginStorageBackend for MockSettingsStore {
+        fn plugin_id(&self) -> &str {
+            PROVISIONING_PLUGIN_ID
+        }
+
+        #[expect(
+            clippy::unnecessary_literal_bound,
+            reason = "PluginStorageBackend trait signature ties return lifetime to &self"
+        )]
+        fn table_prefix(&self) -> &str {
+            "plugin_provisioning_"
+        }
+
+        fn execute<'a>(
+            &'a self,
+            _sql: &'a str,
+            _params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<u64, PluginError>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn query<'a>(
+            &'a self,
+            _sql: &'a str,
+            _params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_setting<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Value>, PluginError>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                Ok(self
+                    .settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&key)
+                    .cloned())
+            })
+        }
+
+        fn set_setting<'a>(
+            &'a self,
+            key: &'a str,
+            value: Value,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key, value);
+                Ok(())
+            })
+        }
+
+        fn delete_setting<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&key);
+                Ok(())
+            })
+        }
+    }
+
+    fn sample_run(id: &str) -> ProvisionRunSnapshot {
+        ProvisionRunSnapshot {
+            id: id.to_owned(),
+            spec: ProvisionSpecSummary {
+                provider: ProvisionProvider::Hetzner,
+                region: "fsn1".to_owned(),
+                size: "cx22".to_owned(),
+                hostname: "os-node-1".to_owned(),
+                ssh_key_count: 1,
+                join_primary: false,
+                enable_encrypted_data_volume: true,
+                enable_backups: false,
+                opensecond_version: Some("0.9.0".to_owned()),
+                auto_delete_on_failure: true,
+            },
+            stage: ProvisionStage::Ready,
+            server_id: Some("srv-42".to_owned()),
+            ipv4: Some("203.0.113.10".to_owned()),
+            destroyed: false,
+            started_at: "2026-11-01T12:00:00Z".to_owned(),
+            updated_at: "2026-11-01T12:02:00Z".to_owned(),
+            finished_at: Some("2026-11-01T12:02:00Z".to_owned()),
+            destroyed_at: None,
+            error: None,
+            rollback: None,
+            join_transfer: None,
+            events: Vec::new(),
+        }
+    }
 
     #[test]
     fn manifest_and_routes_follow_contract() {
@@ -189,6 +319,9 @@ mod tests {
         assert_eq!(plugin.manifest().id, PROVISIONING_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some("/api/provisioning"));
         assert!(plugin.manifest().default_enabled);
+        assert!(plugin.manifest().has_capability(Capability::PluginStorage));
+        assert!(plugin.manifest().migrations.is_empty());
+        assert_eq!(plugin.migrations(), Vec::new());
 
         let doc = plugin
             .register_routes(PluginRouter::new())
@@ -216,5 +349,79 @@ mod tests {
     async fn health_is_degraded_until_initialized_and_bound() {
         let plugin = ProvisioningPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
+
+        let backend = Arc::new(MockSettingsStore::default());
+        let ctx = PluginContext::builder(PROVISIONING_MANIFEST.clone())
+            .with_plugin_store(PluginStoreHandle::new(backend))
+            .build();
+        plugin.init(&ctx).await.unwrap();
+        assert!(plugin.plugin_store().is_some());
+        // Still degraded until services are bound.
+        assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+    }
+
+    #[tokio::test]
+    async fn plugin_provisioning_storage_round_trips_runs() {
+        let backend = Arc::new(MockSettingsStore::default());
+        let handle = PluginStoreHandle::new(Arc::clone(&backend) as Arc<dyn PluginStorageBackend>);
+        let storage = PluginProvisioningStorage::new(handle);
+
+        assert_eq!(storage.load_runs().await.unwrap(), Vec::new());
+
+        let runs = vec![sample_run("run-1"), sample_run("run-2")];
+        storage.save_runs(&runs).await.unwrap();
+
+        // Stored under the expected `"provisioningRuns"` setting key.
+        assert!(
+            backend
+                .settings
+                .lock()
+                .unwrap()
+                .contains_key("provisioningRuns")
+        );
+
+        let loaded = storage.load_runs().await.unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, "run-1");
+        assert_eq!(loaded[1].id, "run-2");
+        assert_eq!(loaded[0].server_id.as_deref(), Some("srv-42"));
+
+        // Overwrite with smaller slice.
+        storage.save_runs(&runs[..1]).await.unwrap();
+        let reloaded = storage.load_runs().await.unwrap();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].id, "run-1");
+
+        // Corrupt JSON surfaces as ProvisioningStorageError.
+        backend
+            .settings
+            .lock()
+            .unwrap()
+            .insert("provisioningRuns".to_owned(), json!({ "not": "a list" }));
+        assert!(storage.load_runs().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn plugin_cloud_vm_storage_round_trips_json() {
+        let backend = Arc::new(MockSettingsStore::default());
+        let handle = PluginStoreHandle::new(Arc::clone(&backend) as Arc<dyn PluginStorageBackend>);
+        let storage = PluginCloudVmStorage::new(handle);
+
+        assert_eq!(storage.load_vms_json().await.unwrap(), None);
+
+        let payload = json!([
+            { "id": "vm-1", "state": "running" },
+            { "id": "vm-2", "state": "hibernated" }
+        ]);
+        storage.save_vms_json(&payload).await.unwrap();
+
+        // Stored under the expected `"cloudVms"` setting key.
+        assert!(backend.settings.lock().unwrap().contains_key("cloudVms"));
+        assert_eq!(storage.load_vms_json().await.unwrap(), Some(payload));
+
+        let updated = json!([{ "id": "vm-1", "state": "sleeping" }]);
+        storage.save_vms_json(&updated).await.unwrap();
+        assert_eq!(storage.load_vms_json().await.unwrap(), Some(updated));
     }
 }

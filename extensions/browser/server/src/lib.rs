@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
     Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
-    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
+    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, PluginStoreHandle,
     PluginToolRegistrar, UiSlotDecl,
 };
 
@@ -38,7 +38,7 @@ pub use crate::host::{
     BrowserGateControl, ChromeProfileAbout, ChromeProfileRecord, ChromeProfileStore, HandsNotifier,
     HandsSettingsStorage, HandsStorageError, HandsTelemetryStore, MemoryChromeStore,
     MemoryHandsSettings, NoBrowserGateControl, NoHandsNotifier, NoRemoteChromeDiscovery,
-    RemoteChromeDiscoveryPort,
+    PluginChromeProfileStore, PluginHandsSettings, RemoteChromeDiscoveryPort,
 };
 pub use crate::mac::{HttpMacHelper, MacHelper, MacService, MacSetupError, NoMacHelper};
 
@@ -54,10 +54,16 @@ const HANDS_CAPABILITIES: &[Capability] = &[
 
 const HANDS_HOOKS: &[HookKind] = &[];
 
-const HANDS_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("hands_tables"),
-}];
+const HANDS_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("hands_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("hands_chrome_storage"),
+    },
+];
 
 const HANDS_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SettingsPanel,
@@ -88,10 +94,12 @@ pub const HANDS_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_hands_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_hands_chrome_storage.sql");
 
 #[derive(Debug, Default)]
 struct HandsPluginInner {
     initialized: AtomicBool,
+    plugin_store: OnceLock<PluginStoreHandle>,
     browser: OnceLock<BrowserService>,
     chrome: OnceLock<ChromeService>,
     hands: OnceLock<HandsService>,
@@ -175,6 +183,7 @@ impl HandsPluginState {
 
     fn init(&self, ctx: &PluginContext) {
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             drop(
                 self.inner
                     .telemetry
@@ -182,6 +191,10 @@ impl HandsPluginState {
             );
         }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn is_initialized(&self) -> bool {
@@ -244,6 +257,12 @@ impl HandsPlugin {
     pub fn mac(&self) -> Option<&MacService> {
         self.state.mac_ref()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for HandsPlugin {
@@ -256,11 +275,18 @@ impl OpenSecondPlugin for HandsPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration {
-            version: 1,
-            name: "hands_tables".to_owned(),
-            sql: MIGRATION_0001.to_owned(),
-        }]
+        vec![
+            PluginMigration {
+                version: 1,
+                name: "hands_tables".to_owned(),
+                sql: MIGRATION_0001.to_owned(),
+            },
+            PluginMigration {
+                version: 2,
+                name: "hands_chrome_storage".to_owned(),
+                sql: MIGRATION_0002.to_owned(),
+            },
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -389,9 +415,30 @@ mod tests {
         assert_eq!(manifest.id, HANDS_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some("/api/browser"));
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+
+        let migrations = plugin.migrations();
+        assert_eq!(migrations.len(), 2);
+        assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[0].name, "hands_tables");
+        assert_eq!(migrations[1].version, 2);
+        assert_eq!(migrations[1].name, "hands_chrome_storage");
+        assert_eq!(manifest.migrations.len(), 2);
+        assert_eq!(manifest.migrations[1].version, 2);
+        assert_eq!(manifest.migrations[1].name, "hands_chrome_storage");
+
         assert!(MIGRATION_0001.contains("plugin_hands_events"));
-        assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        assert!(MIGRATION_0002.contains("plugin_hands_chrome_devices"));
+        assert!(MIGRATION_0002.contains("plugin_hands_chrome_devices_token_idx"));
+        assert!(MIGRATION_0002.contains("plugin_hands_chrome_devices_revoked_idx"));
+        for sql in [MIGRATION_0001, MIGRATION_0002] {
+            let upper = sql.to_ascii_uppercase();
+            for forbidden in ["ON CONFLICT", "PRAGMA", "REFERENCES", "ATTACH", "DETACH"] {
+                assert!(
+                    !upper.contains(forbidden),
+                    "migration contains forbidden SQL construct {forbidden}"
+                );
+            }
+        }
 
         let doc = plugin
             .register_routes(PluginRouter::new())
@@ -415,6 +462,7 @@ mod tests {
     async fn init_and_telemetry_transition_health_to_healthy() {
         let plugin = HandsPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let now = "2026-10-31T10:00:00Z".parse().unwrap();
         let store = Arc::new(MockStore::default());
@@ -425,6 +473,7 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let telemetry = plugin.state.telemetry().unwrap();
         telemetry

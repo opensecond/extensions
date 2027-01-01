@@ -1,4 +1,14 @@
-export { BROWSER_PLUGIN_ID, BROWSER_ROUTE_ID, createBrowserManifest } from "./manifest.js";
+export {
+  BROWSER_DESKTOP_ACTIVATION_EVENTS,
+  BROWSER_DESKTOP_ROUTES,
+  BROWSER_DESKTOP_ROUTE_IDS,
+  BROWSER_PAGE_ROUTE_ID,
+  BROWSER_PLUGIN_ID,
+  BROWSER_ROUTE_ID,
+  createBrowserDesktopManifest,
+  createBrowserManifest,
+  type BrowserDesktopRouteId,
+} from "./manifest.js";
 export { browserFramePath, createBrowserClient, type BrowserClient } from "./api.js";
 export {
   BROWSER_CONTROL_MODE,
@@ -61,5 +71,17 @@ export {
   type Ipv4Range,
   type StreamWatch,
 } from "./model.js";
-export { createBrowserSessionStore, type BrowserDeviceSessionSnapshot, type BrowserSessionStore } from "./store.js";
-export { createBrowserExtension, type BrowserExtensionAdapters, type BrowserExtensionSlotRegistration } from "./plugin.js";
+export {
+  BROWSER_DEVICE_STORAGE_KEY,
+  createBrowserDeviceIdResolver,
+  createBrowserSessionStore,
+  type BrowserDeviceSessionSnapshot,
+  type BrowserDeviceStorage,
+  type BrowserSessionStore,
+} from "./store.js";
+export {
+  createBrowserExtension,
+  type BrowserExtensionAdapters,
+  type BrowserExtensionRouteLoaders,
+  type BrowserExtensionSlotRegistration,
+} from "./plugin.js";
