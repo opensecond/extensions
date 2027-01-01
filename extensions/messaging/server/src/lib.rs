@@ -17,6 +17,7 @@ pub mod router;
 pub mod secrets;
 pub mod service;
 pub mod slack;
+pub mod storage;
 pub mod voice_notes;
 pub mod web;
 pub mod whatsapp;
@@ -33,18 +34,22 @@ use std::sync::{Arc, OnceLock};
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
     Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
-    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
+    PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, PluginStoreHandle,
     PluginToolRegistrar, UiSlotDecl,
 };
 
 pub use crate::host::{
     ConnectorRoutingRule, IntakeRoutingStorage, IntakeSnapshotData, MailStorage,
     MessagingConnectionHost, MessagingCoreStorage, MessagingRoomStore, MessagingSettings,
-    MessagingStorageError, MessagingTelemetryStore, NewWaSentRecord, NoMessagingConnectionHost,
-    NoSignalDispatcher, SettingKey, SignalDispatcher, SlackStorage, VoiceNoteOutcome,
-    VoiceNoteStorage, WaChatChange, WhatsAppStorage,
+    MessagingSettingsStorage, MessagingStorageError, MessagingTelemetryStore, NewWaSentRecord,
+    NoMessagingConnectionHost, NoSignalDispatcher, SettingKey, SignalDispatcher, SlackStorage,
+    VoiceNoteOutcome, VoiceNoteStorage, WaChatChange, WhatsAppStorage,
 };
 pub use crate::service::{Messaging, MessagingDeps, MessagingParts};
+pub use crate::storage::{
+    PluginMailStorage, PluginMessagingSettings, PluginSlackStorage, PluginVoiceNoteStorage,
+    PluginWhatsAppStorage,
+};
 
 /// Canonical plugin identifier for Messaging Channels.
 pub const MESSAGING_PLUGIN_ID: &str = "messaging";
@@ -59,10 +64,16 @@ const MESSAGING_CAPABILITIES: &[Capability] = &[
 
 const MESSAGING_HOOKS: &[HookKind] = &[];
 
-const MESSAGING_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("messaging_tables"),
-}];
+const MESSAGING_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("messaging_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("messaging_storage"),
+    },
+];
 
 const MESSAGING_UI_SLOTS: &[UiSlotDecl] = &[UiSlotDecl {
     slot: PluginSlotKind::SettingsPanel,
@@ -93,10 +104,12 @@ pub const MESSAGING_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_messaging_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_messaging_storage.sql");
 
 #[derive(Debug, Default)]
 struct MessagingPluginInner {
     initialized: AtomicBool,
+    plugin_store: OnceLock<PluginStoreHandle>,
     messaging: OnceLock<Messaging>,
     connections: OnceLock<Arc<dyn MessagingConnectionHost>>,
     telemetry: OnceLock<MessagingTelemetryStore>,
@@ -132,6 +145,7 @@ impl MessagingPluginState {
 
     fn init(&self, ctx: &PluginContext) {
         if let Ok(store) = ctx.plugin_store() {
+            drop(self.inner.plugin_store.set(store.clone()));
             drop(
                 self.inner
                     .telemetry
@@ -139,6 +153,10 @@ impl MessagingPluginState {
             );
         }
         self.inner.initialized.store(true, Ordering::Release);
+    }
+
+    fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.inner.plugin_store.get().cloned()
     }
 
     fn is_initialized(&self) -> bool {
@@ -178,6 +196,12 @@ impl MessagingPlugin {
     pub fn service(&self) -> Option<&Messaging> {
         self.state.messaging_ref()
     }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.state.plugin_store()
+    }
 }
 
 impl OpenSecondPlugin for MessagingPlugin {
@@ -190,11 +214,18 @@ impl OpenSecondPlugin for MessagingPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration {
-            version: 1,
-            name: "messaging_tables".to_owned(),
-            sql: MIGRATION_0001.to_owned(),
-        }]
+        vec![
+            PluginMigration {
+                version: 1,
+                name: "messaging_tables".to_owned(),
+                sql: MIGRATION_0001.to_owned(),
+            },
+            PluginMigration {
+                version: 2,
+                name: "messaging_storage".to_owned(),
+                sql: MIGRATION_0002.to_owned(),
+            },
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -323,9 +354,39 @@ mod tests {
         assert_eq!(manifest.id, MESSAGING_PLUGIN_ID);
         assert_eq!(plugin.route_prefix(), Some("/api/whatsapp"));
         assert!(manifest.default_enabled);
-        assert_eq!(plugin.migrations().len(), 1);
+        let migrations = plugin.migrations();
+        assert_eq!(migrations.len(), 2);
+        assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[0].name, "messaging_tables");
+        assert_eq!(migrations[1].version, 2);
+        assert_eq!(migrations[1].name, "messaging_storage");
+        assert_eq!(manifest.migrations.len(), 2);
+        assert_eq!(manifest.migrations[1].version, 2);
+        assert_eq!(manifest.migrations[1].name, "messaging_storage");
+
         assert!(MIGRATION_0001.contains("plugin_messaging_events"));
-        assert!(!MIGRATION_0001.contains("ON CONFLICT"));
+        for table in [
+            "plugin_messaging_slack",
+            "plugin_messaging_mail",
+            "plugin_messaging_voice_notes",
+            "plugin_messaging_wa_chats",
+            "plugin_messaging_wa_msgs",
+            "plugin_messaging_wa_sent",
+        ] {
+            assert!(
+                MIGRATION_0002.contains(table),
+                "migration 0002 missing table {table}"
+            );
+        }
+        for sql in [MIGRATION_0001, MIGRATION_0002] {
+            let upper = sql.to_ascii_uppercase();
+            for forbidden in ["ON CONFLICT", "PRAGMA", "REFERENCES", "ATTACH", "DETACH"] {
+                assert!(
+                    !upper.contains(forbidden),
+                    "migration contains forbidden SQL construct {forbidden}"
+                );
+            }
+        }
 
         let doc = plugin
             .register_routes(PluginRouter::new())
@@ -371,6 +432,7 @@ mod tests {
     async fn init_and_telemetry_transition_health_to_healthy() {
         let plugin = MessagingPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let now = "2026-10-31T10:00:00Z".parse().unwrap();
         let store = Arc::new(MockStore::default());
@@ -381,6 +443,7 @@ mod tests {
             .build();
         plugin.init(&ctx).await.unwrap();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Healthy);
+        assert!(plugin.plugin_store().is_some());
 
         let telemetry = plugin.state.telemetry().unwrap();
         telemetry
