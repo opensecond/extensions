@@ -43,6 +43,10 @@ impl MemoryPersistence {
         Self { store }
     }
 
+    pub(crate) fn store(&self) -> PluginStoreHandle {
+        self.store.clone()
+    }
+
     pub(crate) async fn set_turn_context_enabled(&self, enabled: bool) -> Result<(), PluginError> {
         self.store
             .set_setting_as(KEY_TURN_CONTEXT_ENABLED, &enabled)

@@ -9,6 +9,11 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ONBOARDING_DESKTOP_ACTIVATION_EVENTS,
+  ONBOARDING_DESKTOP_ROUTES,
+  ONBOARDING_DESKTOP_ROUTE_IDS,
+  ONBOARDING_DESKTOP_UI_SLOTS,
+  ONBOARDING_PAGE_ROUTE_ID,
   ONBOARDING_PLUGIN_ID,
   ONBOARDING_VIEW_ACTIONS,
   buildOnboardingView,
@@ -16,6 +21,7 @@ import {
   canSkipOnboardingStep,
   createOnboardingClient,
   createOnboardingDeclarativeViewProvider,
+  createOnboardingDesktopManifest,
   createOnboardingExtension,
   createOnboardingManifest,
   createOnboardingStore,
@@ -126,11 +132,32 @@ function findNode(doc: ExtensionViewDocument, id: string): unknown {
 }
 
 describe("@opensecond/ext-onboarding", () => {
-  it("produces a valid manifest with lazy slot activation events", () => {
+  it("produces a valid manifest with lazy slot activation events and canonical Desktop route metadata", () => {
     const manifest = createOnboardingManifest();
     expect(manifest.id).toBe(ONBOARDING_PLUGIN_ID);
     expect(manifest.activationEvents).toEqual(["onSlot:settings_panel", "onSlot:sidebar_section"]);
     expect(() => validateClientManifest(manifest)).not.toThrow();
+
+    expect(ONBOARDING_PAGE_ROUTE_ID).toBe("onboarding.page");
+    expect(ONBOARDING_DESKTOP_ROUTE_IDS).toEqual({ page: "onboarding.page" });
+    expect(ONBOARDING_DESKTOP_ROUTES).toEqual([
+      { routeId: "onboarding.page", title: "Setup Wizard", presentation: "screen", aliases: ["onboarding"] },
+    ]);
+    expect(ONBOARDING_DESKTOP_UI_SLOTS).toEqual([]);
+    expect(ONBOARDING_DESKTOP_ACTIVATION_EVENTS).toEqual([
+      "onSlot:settings_panel",
+      "onSlot:sidebar_section",
+      "onEvent:onboarding.*",
+      "onRoute:onboarding.page",
+    ]);
+
+    const desktop = createOnboardingDesktopManifest();
+    expect(desktop.platforms).toEqual(["desktop"]);
+    expect(desktop.serverManaged).toBe(true);
+    expect(desktop.defaultEnabled).toBe(true);
+    expect(desktop.routes).toEqual(ONBOARDING_DESKTOP_ROUTES);
+    expect(desktop.activationEvents).toEqual(ONBOARDING_DESKTOP_ACTIVATION_EVENTS);
+    expect(() => validateClientManifest(desktop)).not.toThrow();
   });
 
   it("calls the real /api/onboarding/* routes", async () => {
@@ -219,14 +246,27 @@ describe("@opensecond/ext-onboarding", () => {
     expect(findNode(provider.getDocument(), "onboarding-next-step")).toBeUndefined();
   });
 
-  it("refreshes on onboarding_changed events via client kernel", async () => {
+  it("refreshes on onboarding_changed events and registers declared routes via client kernel", async () => {
     const { http, get } = createMockHttp();
     get.mockResolvedValue(makeOnboardingState());
 
+    const wizardRoute = { name: "OnboardingWizardPage" };
     const store = createOnboardingStore();
     const kernel = createClientKernel({ platform: "desktop" });
     kernel.registerService(HOST_HTTP_TOKEN, http);
-    kernel.registerPlugin(createOnboardingExtension({ store }));
+    kernel.registerPlugin(
+      createOnboardingExtension({
+        manifest: createOnboardingDesktopManifest(),
+        store,
+        routeLoaders: {
+          [ONBOARDING_PAGE_ROUTE_ID]: () => Promise.resolve({ default: wizardRoute }),
+        },
+      }),
+    );
+
+    const route = kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID);
+    expect(route?.declaration).toEqual(ONBOARDING_DESKTOP_ROUTES[0]);
+    expect(await route?.loader()).toEqual({ default: wizardRoute });
 
     kernel.emitEvent({ topic: "onboarding_changed", pluginId: ONBOARDING_PLUGIN_ID });
     await Promise.resolve();
@@ -234,5 +274,8 @@ describe("@opensecond/ext-onboarding", () => {
 
     expect(get).toHaveBeenCalledWith("/api/onboarding");
     expect(store.getSnapshot().state).not.toBeNull();
+
+    expect(kernel.unregisterPlugin(ONBOARDING_PLUGIN_ID)).toBe(true);
+    expect(kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID)).toBeUndefined();
   });
 });

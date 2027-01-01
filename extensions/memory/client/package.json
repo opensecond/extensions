@@ -4,7 +4,9 @@
   "description": "Self-contained, framework-neutral Memory extension: manifest, API client, pure formatting helpers, summary store, and client-kernel plugin",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "*.css"
+  ],
   "files": [
     "dist",
     "README.md"
@@ -40,16 +42,25 @@
       "types": "./dist/view.d.ts",
       "import": "./dist/view.js"
     },
+    "./aboutYou": {
+      "types": "./dist/aboutYou.d.ts",
+      "import": "./dist/aboutYou.js"
+    },
     "./desktop": {
       "types": "./dist/desktop/index.d.ts",
       "import": "./dist/desktop/index.js"
+    },
+    "./desktop/memory.css": "./dist/desktop/memory.css",
+    "./mobile": {
+      "types": "./dist/mobile/index.d.ts",
+      "import": "./dist/mobile/index.js"
     }
   },
   "engines": {
     "node": "^22.18.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/desktop/memory.css dist/desktop/memory.css",
     "typecheck": "tsc -p tsconfig.core.json --noEmit && tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",

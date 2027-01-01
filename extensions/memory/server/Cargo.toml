@@ -35,6 +35,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 zip = { workspace = true, features = ["deflate-flate2"] }
 
 [dev-dependencies]
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

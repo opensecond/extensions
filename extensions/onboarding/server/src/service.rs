@@ -24,7 +24,9 @@ use crate::cards::{
     hosting_choices_block, how_tasks_work_block, initial_greeting_text, initial_suggested_replies,
     memory_intro_block, phone_pair_qr_block,
 };
-use crate::evaluate::evaluate;
+use crate::evaluate::{
+    AllPluginsEnabled, EnabledPluginCheck, evaluate, is_step_enabled, required_plugin,
+};
 use crate::store::{OnboardingStore, StepOverride, StoredOnboardingState};
 
 /// Card selector accepted by `show_onboarding_card`.
@@ -51,7 +53,9 @@ impl OnboardingCardKind {
 struct StateFingerprint {
     stage: OnboardingStage,
     done_count: u32,
+    total_count: u32,
     required_done_count: u32,
+    required_total_count: u32,
     dismissed: bool,
     completed: bool,
     next_step_id: Option<OnboardingStepId>,
@@ -64,7 +68,9 @@ impl StateFingerprint {
         Self {
             stage: state.stage,
             done_count: state.done_count,
+            total_count: state.total_count,
             required_done_count: state.required_done_count,
+            required_total_count: state.required_total_count,
             dismissed: state.dismissed,
             completed: state.completed,
             next_step_id: state.next_step_id,
@@ -91,6 +97,7 @@ struct ServiceInner {
     host: Arc<dyn OnboardingHost>,
     events: KernelEventPublisher,
     clock: Arc<dyn Clock>,
+    enabled_plugins: Arc<RwLock<Arc<dyn EnabledPluginCheck>>>,
     write_lock: Mutex<()>,
     last_emitted: Mutex<Option<StateFingerprint>>,
     seeded_cache: AtomicU8,
@@ -98,12 +105,29 @@ struct ServiceInner {
 
 /// Core onboarding service lazily bound during `OpenSecondPlugin::init` so HTTP route metadata
 /// is available for static `OpenAPI` generation before runtime initialization.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct OnboardingService {
     inner: Arc<RwLock<Option<Arc<ServiceInner>>>>,
+    enabled_plugins: Arc<RwLock<Arc<dyn EnabledPluginCheck>>>,
+}
+
+impl Default for OnboardingService {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(None)),
+            enabled_plugins: Arc::new(RwLock::new(Arc::new(AllPluginsEnabled))),
+        }
+    }
 }
 
 impl OnboardingService {
+    pub(crate) fn bind_enabled_plugins(&self, checker: Arc<dyn EnabledPluginCheck>) {
+        *self
+            .enabled_plugins
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = checker;
+    }
+
     pub(crate) fn init(&self, ctx: &PluginContext) -> Result<(), PluginError> {
         let store = OnboardingStore::new(ctx.plugin_store()?.clone());
         let readiness = ctx.workspace_readiness_reader_arc()?;
@@ -116,6 +140,7 @@ impl OnboardingService {
             host,
             events,
             clock,
+            enabled_plugins: Arc::clone(&self.enabled_plugins),
             write_lock: Mutex::new(()),
             last_emitted: Mutex::new(None),
             seeded_cache: AtomicU8::new(SEED_UNKNOWN),
@@ -190,7 +215,8 @@ impl OnboardingService {
         stored.first_chat_seeded_at = Some(timestamp_to_api(inner.clock.now()));
         inner.store.save(&stored, inner.clock.now()).await?;
         inner.seeded_cache.store(SEED_TRUE, Ordering::Release);
-        state = evaluate(&snap, &stored);
+        let enabled = inner.enabled_plugins();
+        state = evaluate(&snap, &stored, enabled.as_ref());
 
         let block = first_steps_block(&state);
         let turn = inner
@@ -198,9 +224,9 @@ impl OnboardingService {
             .append_guided_turn(GuidedTurnRequest {
                 room: RoomId::MAIN,
                 user_text: None,
-                assistant_text: initial_greeting_text(),
+                assistant_text: initial_greeting_text(enabled.as_ref()),
                 blocks: vec![block],
-                suggested_replies: initial_suggested_replies(),
+                suggested_replies: initial_suggested_replies(enabled.as_ref()),
             })
             .await?;
 
@@ -217,6 +243,7 @@ impl OnboardingService {
         step_id: OnboardingStepId,
     ) -> Result<OnboardingOpenStepResponse, PluginError> {
         let inner = self.require_inner()?;
+        inner.ensure_step_enabled(step_id)?;
         let snap = inner.readiness.snapshot().await?;
         let (_stored, state) = inner.load_synced_state(&snap).await?;
         let minted = if step_id == OnboardingStepId::PhoneApp {
@@ -266,10 +293,12 @@ impl OnboardingService {
         }
 
         let inner = self.require_inner()?;
+        inner.ensure_step_enabled(step_id)?;
         let _guard = inner.write_lock.lock().await;
         let snap = inner.readiness.snapshot().await?;
         let mut stored = inner.store.load().await?;
-        let before = evaluate(&snap, &stored);
+        let enabled = inner.enabled_plugins();
+        let before = evaluate(&snap, &stored, enabled.as_ref());
         inner.record_baseline_if_empty(&before).await;
 
         match action {
@@ -293,7 +322,8 @@ impl OnboardingService {
         let _guard = inner.write_lock.lock().await;
         let snap = inner.readiness.snapshot().await?;
         let mut stored = inner.store.load().await?;
-        let before = evaluate(&snap, &stored);
+        let enabled = inner.enabled_plugins();
+        let before = evaluate(&snap, &stored, enabled.as_ref());
         inner.record_baseline_if_empty(&before).await;
 
         if stored.dismissed_at.is_none() {
@@ -318,6 +348,9 @@ impl OnboardingService {
         task_title: Option<String>,
     ) -> Result<(), PluginError> {
         let inner = self.require_inner()?;
+        if !inner.enabled_plugins().is_plugin_enabled("tasks") {
+            return Ok(());
+        }
         let should_attach_card = {
             let _guard = inner.write_lock.lock().await;
             let snap = inner.readiness.snapshot().await?;
@@ -359,6 +392,7 @@ impl OnboardingService {
         card: OnboardingCardKind,
     ) -> Result<MessageBlock, PluginError> {
         let inner = self.require_inner()?;
+        inner.ensure_card_enabled(card)?;
         let snap = inner.readiness.snapshot().await?;
         let (_stored, state) = inner.load_synced_state(&snap).await?;
         let block = inner.build_card_block(card, &snap, &state).await;
@@ -372,6 +406,47 @@ impl OnboardingService {
 }
 
 impl ServiceInner {
+    fn enabled_plugins(&self) -> Arc<dyn EnabledPluginCheck> {
+        Arc::clone(
+            &self
+                .enabled_plugins
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    fn ensure_step_enabled(&self, step_id: OnboardingStepId) -> Result<(), PluginError> {
+        let enabled = self.enabled_plugins();
+        if is_step_enabled(step_id, enabled.as_ref()) {
+            Ok(())
+        } else {
+            let plugin = required_plugin(step_id).unwrap_or("extension");
+            Err(PluginError::ToolInvalid(format!(
+                "onboarding step '{}' requires the '{}' extension to be enabled",
+                step_id.as_str(),
+                plugin
+            )))
+        }
+    }
+
+    fn ensure_card_enabled(&self, card: OnboardingCardKind) -> Result<(), PluginError> {
+        match card {
+            OnboardingCardKind::FirstSteps => Ok(()),
+            OnboardingCardKind::Step(step_id) => self.ensure_step_enabled(step_id),
+            OnboardingCardKind::HowTasksWork => {
+                if self.enabled_plugins().is_plugin_enabled("tasks") {
+                    Ok(())
+                } else {
+                    Err(PluginError::ToolInvalid(
+                        "onboarding card 'how_tasks_work' requires the 'tasks' extension to be \
+                         enabled"
+                            .to_owned(),
+                    ))
+                }
+            }
+        }
+    }
+
     async fn build_card_block(
         &self,
         card: OnboardingCardKind,
@@ -437,11 +512,12 @@ impl ServiceInner {
         snap: &WorkspaceReadinessSnapshot,
         stored: &mut StoredOnboardingState,
     ) -> Result<OnboardingStateResponse, PluginError> {
-        let evaluated = evaluate(snap, stored);
+        let enabled = self.enabled_plugins();
+        let evaluated = evaluate(snap, stored, enabled.as_ref());
         if evaluated.completed && stored.completed_at.is_none() {
             stored.completed_at = Some(timestamp_to_api(self.clock.now()));
             self.store.save(stored, self.clock.now()).await?;
-            return Ok(evaluate(snap, stored));
+            return Ok(evaluate(snap, stored, enabled.as_ref()));
         }
         Ok(evaluated)
     }
@@ -451,12 +527,13 @@ impl ServiceInner {
         snap: &WorkspaceReadinessSnapshot,
         stored: &mut StoredOnboardingState,
     ) -> Result<OnboardingStateResponse, PluginError> {
-        let preliminary = evaluate(snap, stored);
+        let enabled = self.enabled_plugins();
+        let preliminary = evaluate(snap, stored, enabled.as_ref());
         if preliminary.completed && stored.completed_at.is_none() {
             stored.completed_at = Some(timestamp_to_api(self.clock.now()));
         }
         self.store.save(stored, self.clock.now()).await?;
-        Ok(evaluate(snap, stored))
+        Ok(evaluate(snap, stored, enabled.as_ref()))
     }
 
     async fn record_baseline_if_empty(&self, state: &OnboardingStateResponse) {

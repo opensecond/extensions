@@ -30,6 +30,8 @@ use crate::hooks::OnboardingHooks;
 use crate::service::OnboardingService;
 use crate::tools::ShowOnboardingCardTool;
 
+pub use crate::evaluate::{AllPluginsEnabled, EnabledPluginCheck};
+
 /// Canonical plugin identifier for Onboarding (`plugin_onboarding_state` table).
 pub const ONBOARDING_PLUGIN_ID: &str = "onboarding";
 
@@ -88,6 +90,14 @@ impl OnboardingPlugin {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Binds an [`EnabledPluginCheck`] used to filter extension-owned steps from the First Steps
+    /// checklist (`first_task` and `goals` require `"tasks"`; `memory` requires `"memory"`).
+    ///
+    /// Safe to call before or after [`OpenSecondPlugin::init`]. Defaults to [`AllPluginsEnabled`].
+    pub fn bind_enabled_plugins(&self, checker: Arc<dyn EnabledPluginCheck>) {
+        self.service.bind_enabled_plugins(checker);
     }
 
     /// Re-evaluates live readiness and emits `onboarding_changed` when step status, counts, or
@@ -801,5 +811,169 @@ mod tests {
                 .map(|(_, _, b)| b),
             Some(MessageBlock::MemoryIntro(_))
         ));
+    }
+
+    #[derive(Debug)]
+    struct DisabledPlugins {
+        disabled: Vec<&'static str>,
+    }
+
+    impl EnabledPluginCheck for DisabledPlugins {
+        fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+            !self.disabled.contains(&plugin_id)
+        }
+    }
+
+    #[tokio::test]
+    async fn minimal_core_without_tasks_omits_task_and_goal_steps_and_reaches_completion() {
+        let harness = Harness::new(WorkspaceReadinessSnapshot::default()).await;
+        harness
+            .plugin
+            .bind_enabled_plugins(Arc::new(DisabledPlugins {
+                disabled: vec!["tasks"],
+            }));
+
+        // Checklist omits `first_task` and `goals`; counts reflect 7 total, 6 required.
+        let (status, state): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(state.total_count, 7);
+        assert_eq!(state.required_total_count, 6);
+        assert_eq!(state.steps.len(), 7);
+        assert!(
+            !state
+                .steps
+                .iter()
+                .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals))
+        );
+        assert!(state.steps.iter().any(|s| s.id == OnboardingStepId::Memory));
+
+        // Seeded `first_steps` card & greeting omit tasks and "Run first task" chip.
+        let (_, seeded): (_, OnboardingSeedResponse) = harness
+            .call_json(Method::POST, paths::ONBOARDING_SEED, None)
+            .await;
+        assert!(seeded.seeded);
+        let msg = seeded.message.as_ref().unwrap();
+        assert!(!msg.text.to_ascii_lowercase().contains("task"));
+        assert!(
+            !msg.suggested_replies
+                .iter()
+                .any(|r| r.label.to_ascii_lowercase().contains("task"))
+        );
+        let Some(MessageBlock::FirstSteps(card)) = msg.blocks.first() else {
+            panic!("expected FirstSteps block");
+        };
+        assert_eq!(card.total_count, 7);
+        assert_eq!(card.required_total_count, 6);
+        assert_eq!(card.steps.len(), 7);
+        assert!(
+            !card
+                .steps
+                .iter()
+                .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals))
+        );
+
+        // Disabled steps cannot be opened, acted on, or shown via `show_onboarding_card`.
+        let (open_status, _): (StatusCode, Value) = harness
+            .call_json(
+                Method::POST,
+                &paths::onboarding_step_open("first_task"),
+                None,
+            )
+            .await;
+        assert_eq!(open_status, StatusCode::BAD_REQUEST);
+        let (goals_status, _): (StatusCode, Value) = harness
+            .call_json(
+                Method::POST,
+                &paths::onboarding_step("goals"),
+                Some(serde_json::json!({ "action": "skip" })),
+            )
+            .await;
+        assert_eq!(goals_status, StatusCode::BAD_REQUEST);
+
+        // Completing the 6 active required steps reaches 100% completion without `tasks`.
+        {
+            let mut snap = harness.readiness.snap.lock().unwrap();
+            snap.ai.ready = true;
+            snap.non_ai_connections_count = 1;
+            snap.custom_agents_count = 1;
+            snap.user_facts_count = 1;
+            snap.hosting.current_mode = HostingMode::SelfHosted;
+            snap.mobile_paired = true;
+        }
+        let (_, completed): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(completed.stage, OnboardingStage::Active);
+        assert_eq!(completed.done_count, 6);
+        assert_eq!(completed.required_done_count, 6);
+        assert_eq!(completed.required_total_count, 6);
+        assert!(completed.completed);
+        assert!(completed.completed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn show_onboarding_card_refuses_cards_for_disabled_extensions() {
+        let harness = Harness::new(WorkspaceReadinessSnapshot::default()).await;
+        harness
+            .plugin
+            .bind_enabled_plugins(Arc::new(DisabledPlugins {
+                disabled: vec!["tasks"],
+            }));
+        let mut reg = PluginToolRegistrar::new(&ONBOARDING_MANIFEST);
+        harness.plugin.register_tools(&mut reg).unwrap();
+        let tool = &reg.into_tools()[0].tool;
+        let tool_ctx = PluginToolContext {
+            room: RoomId::MAIN,
+            worker: None,
+            session: None,
+            runner: false,
+            hut: None,
+            inbound_space: None,
+            actor_agent_id: None,
+        };
+        assert!(matches!(
+            tool.call(&tool_ctx, serde_json::json!({ "step_id": "first_task" }))
+                .await,
+            Err(PluginError::ToolInvalid(_))
+        ));
+        assert!(matches!(
+            tool.call(
+                &tool_ctx,
+                serde_json::json!({ "step_id": "how_tasks_work" })
+            )
+            .await,
+            Err(PluginError::ToolInvalid(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn disabling_tasks_and_memory_omits_all_three_extension_steps() {
+        let harness = Harness::new(WorkspaceReadinessSnapshot::default()).await;
+        harness
+            .plugin
+            .bind_enabled_plugins(Arc::new(DisabledPlugins {
+                disabled: vec!["tasks", "memory"],
+            }));
+
+        let (_, state): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(state.total_count, 6);
+        assert_eq!(state.required_total_count, 5);
+        assert_eq!(state.steps.len(), 6);
+        assert!(!state.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::Memory
+        )));
+
+        // Completing just ConnectAi already activates stage when `first_task` is absent.
+        harness.readiness.snap.lock().unwrap().ai.ready = true;
+        let (_, active): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(active.stage, OnboardingStage::Active);
+        assert!(!active.completed);
     }
 }

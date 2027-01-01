@@ -22,8 +22,14 @@ import {
 } from "@opensecond/client-kernel";
 import { describe, expect, it, vi } from "vitest";
 import {
+  MEMORY_DESKTOP_ACTIVATION_EVENTS,
+  MEMORY_DESKTOP_ROUTES,
+  MEMORY_DESKTOP_ROUTE_IDS,
+  MEMORY_DESKTOP_UI_SLOTS,
+  MEMORY_PAGE_ROUTE_ID,
   MEMORY_PLUGIN_ID,
   createMemoryClient,
+  createMemoryDesktopManifest,
   createMemoryExtension,
   createMemoryManifest,
   createMemorySummaryStore,
@@ -198,6 +204,29 @@ describe("manifest", () => {
     expect(customized.serverManaged).toBe(true);
     expect(createMemoryManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createMemoryManifest().defaultEnabled).toBe(true);
+
+    expect(MEMORY_PAGE_ROUTE_ID).toBe("memory.page");
+    expect(MEMORY_DESKTOP_ROUTE_IDS).toEqual({ page: "memory.page" });
+    expect(MEMORY_DESKTOP_ROUTES).toEqual([{ routeId: "memory.page", title: "Memory", presentation: "screen", aliases: ["memory"] }]);
+    expect(MEMORY_DESKTOP_UI_SLOTS).toEqual([
+      { slot: "settings_panel", slotId: "memory-settings", title: "Memory & Retrieval", priority: 60 },
+      { slot: "sidebar_section", slotId: "memory-sidebar", title: "Memory Cues", priority: 45 },
+    ]);
+    expect(MEMORY_DESKTOP_ACTIVATION_EVENTS).toEqual([
+      "onSlot:settings_panel",
+      "onSlot:sidebar_section",
+      "onEvent:memory.*",
+      "onRoute:memory.page",
+    ]);
+
+    const desktop = createMemoryDesktopManifest();
+    expect(desktop.platforms).toEqual(["desktop"]);
+    expect(desktop.serverManaged).toBe(true);
+    expect(desktop.defaultEnabled).toBe(true);
+    expect(desktop.uiSlots).toEqual(MEMORY_DESKTOP_UI_SLOTS);
+    expect(desktop.routes).toEqual(MEMORY_DESKTOP_ROUTES);
+    expect(desktop.activationEvents).toEqual(MEMORY_DESKTOP_ACTIVATION_EVENTS);
+    expect(() => validateClientManifest(desktop)).not.toThrow();
   });
 });
 
@@ -686,5 +715,25 @@ describe("createMemoryExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+
+  it("registers declared routes and deep-link aliases via routeLoaders and cleans up on unregister", async () => {
+    const pageComponent = { name: "MemoryPage" };
+    const kernel = createClientKernel({ platform: "desktop" });
+    kernel.registerPlugin(
+      createMemoryExtension({
+        manifest: createMemoryDesktopManifest(),
+        routeLoaders: {
+          [MEMORY_PAGE_ROUTE_ID]: () => Promise.resolve({ default: pageComponent }),
+        },
+      }),
+    );
+
+    const route = kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID);
+    expect(route?.declaration).toEqual(MEMORY_DESKTOP_ROUTES[0]);
+    expect(await route?.loader()).toEqual({ default: pageComponent });
+
+    expect(kernel.unregisterPlugin(MEMORY_PLUGIN_ID)).toBe(true);
+    expect(kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID)).toBeUndefined();
   });
 });

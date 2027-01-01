@@ -9,11 +9,14 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  THEME_DESKTOP_ACTIVATION_EVENTS,
+  THEME_DESKTOP_UI_SLOTS,
   THEME_PLUGIN_ID,
   THEME_VIEW_ACTIONS,
   buildThemeSettingsView,
   createThemeClient,
   createThemeDeclarativeViewProvider,
+  createThemeDesktopManifest,
   createThemeExtension,
   createThemeManifest,
   createThemeStore,
@@ -119,6 +122,16 @@ describe("@opensecond/ext-theme", () => {
     expect(manifest.id).toBe(THEME_PLUGIN_ID);
     expect(manifest.activationEvents).toEqual(["onSlot:settings_panel"]);
     expect(() => validateClientManifest(manifest)).not.toThrow();
+
+    const desktop = createThemeDesktopManifest();
+    expect(THEME_DESKTOP_UI_SLOTS).toEqual([]);
+    expect(THEME_DESKTOP_ACTIVATION_EVENTS).toEqual(["onSlot:settings_panel", "onEvent:theme.*"]);
+    expect(desktop.platforms).toEqual(["desktop"]);
+    expect(desktop.serverManaged).toBe(true);
+    expect(desktop.defaultEnabled).toBe(true);
+    expect(desktop.capabilities).toEqual(["lifecycle", "services", "events"]);
+    expect(desktop.activationEvents).toEqual(["onSlot:settings_panel", "onEvent:theme.*"]);
+    expect(() => validateClientManifest(desktop)).not.toThrow();
   });
 
   it("calls GET and POST /api/theme matching backend routes", async () => {

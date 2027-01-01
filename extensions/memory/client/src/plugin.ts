@@ -6,7 +6,7 @@ import {
   type ClientPluginManifest,
   type HostHttpClient,
 } from "@opensecond/client-kernel";
-import { MEMORY_PLUGIN_ID, createMemoryManifest } from "./manifest.js";
+import { MEMORY_PAGE_ROUTE_ID, MEMORY_PLUGIN_ID, createMemoryManifest } from "./manifest.js";
 import { createMemorySummaryStore, type MemorySummaryStore } from "./store.js";
 
 /** Lazy UI slot loader contributed by a host shell to the Memory extension. */
@@ -15,12 +15,19 @@ export interface MemoryExtensionSlotRegistration<TComponent = unknown> {
   readonly loader: () => Promise<{ default: TComponent }>;
 }
 
+/** Optional lazy route loaders contributed by a host shell to the Memory extension. */
+export interface MemoryExtensionRouteLoaders<TRoute = unknown> {
+  readonly [MEMORY_PAGE_ROUTE_ID]?: () => Promise<{ default: TRoute }>;
+  readonly [routeId: string]: (() => Promise<{ default: TRoute }>) | undefined;
+}
+
 /** Platform-specific adapters injected when constructing the Memory [`ClientPlugin`]. */
-export interface MemoryExtensionAdapters<TSlot = unknown> {
+export interface MemoryExtensionAdapters<TSlot = unknown, TRoute = unknown> {
   readonly manifest?: Partial<ClientPluginManifest>;
   readonly store?: MemorySummaryStore;
   readonly getHttp?: (ctx: ClientPluginContext) => HostHttpClient | undefined;
   readonly slots?: readonly MemoryExtensionSlotRegistration<TSlot>[];
+  readonly routeLoaders?: MemoryExtensionRouteLoaders<TRoute>;
   readonly onBoot?: (ctx: ClientPluginContext) => void | Promise<void>;
   readonly onForeground?: (ctx: ClientPluginContext) => void | Promise<void>;
   readonly onServerChange?: (ctx: ClientPluginContext) => void | Promise<void>;
@@ -28,7 +35,7 @@ export interface MemoryExtensionAdapters<TSlot = unknown> {
 }
 
 /** Creates the framework-neutral Memory extension wired to host adapters and live event refreshes. */
-export function createMemoryExtension<TSlot = unknown>(adapters?: MemoryExtensionAdapters<TSlot>): ClientPlugin {
+export function createMemoryExtension<TSlot = unknown, TRoute = unknown>(adapters?: MemoryExtensionAdapters<TSlot, TRoute>): ClientPlugin {
   const manifest = createMemoryManifest(adapters?.manifest);
   const store = adapters?.store ?? createMemorySummaryStore();
   const resolveHttp = (ctx: ClientPluginContext): HostHttpClient | undefined =>
@@ -70,6 +77,12 @@ export function createMemoryExtension<TSlot = unknown>(adapters?: MemoryExtensio
         ctx.addDisposable(() => {
           ctx.unregisterSlot(slot.slotId);
         });
+      }
+      for (const route of manifest.routes ?? []) {
+        const routeLoader = adapters?.routeLoaders?.[route.routeId];
+        if (routeLoader) {
+          ctx.addDisposable(ctx.registerRoute(route.routeId, routeLoader));
+        }
       }
     },
   };

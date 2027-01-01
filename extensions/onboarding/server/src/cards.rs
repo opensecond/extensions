@@ -10,6 +10,8 @@ use opensecond_api::onboarding::{
 };
 use opensecond_plugin_sdk::{MintedPairingLink, WorkspaceReadinessSnapshot};
 
+use crate::evaluate::EnabledPluginCheck;
+
 pub(crate) struct BuiltStepTurn {
     pub mode: OnboardingStepOpenMode,
     pub user_text: String,
@@ -18,14 +20,20 @@ pub(crate) struct BuiltStepTurn {
     pub suggested_replies: Vec<SuggestedReply>,
 }
 
-pub(crate) fn initial_greeting_text() -> String {
-    "Welcome to OpenSecond. Your First Steps checklist tracks live workspace readiness as you \
-     connect AI, apps, tasks, and devices."
-        .to_owned()
+pub(crate) fn initial_greeting_text(enabled: &dyn EnabledPluginCheck) -> String {
+    if enabled.is_plugin_enabled("tasks") {
+        "Welcome to OpenSecond. Your First Steps checklist tracks live workspace readiness as you \
+         connect AI, apps, tasks, and devices."
+            .to_owned()
+    } else {
+        "Welcome to OpenSecond. Your First Steps checklist tracks live workspace readiness as you \
+         connect AI, apps, and devices."
+            .to_owned()
+    }
 }
 
-pub(crate) fn initial_suggested_replies() -> Vec<SuggestedReply> {
-    vec![
+pub(crate) fn initial_suggested_replies(enabled: &dyn EnabledPluginCheck) -> Vec<SuggestedReply> {
+    let mut replies = vec![
         chip(
             "Connect AI",
             "Help me connect my AI provider or subscription",
@@ -34,8 +42,11 @@ pub(crate) fn initial_suggested_replies() -> Vec<SuggestedReply> {
             "Connect apps",
             "Show me which apps and MCP servers I can connect",
         ),
-        chip("Run first task", "Let's create my first task"),
-    ]
+    ];
+    if enabled.is_plugin_enabled("tasks") {
+        replies.push(chip("Run first task", "Let's create my first task"));
+    }
+    replies
 }
 
 pub(crate) fn first_steps_block(state: &OnboardingStateResponse) -> MessageBlock {

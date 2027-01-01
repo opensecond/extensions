@@ -2,27 +2,38 @@ import type { MemorySummaryResponse, SpaceView } from "@opensecond/api-types";
 import type { HostHttpClient } from "@opensecond/client-kernel/host";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_MEMORY_PAGE_UI_KIT,
   GROUNDING_OPTIONS,
   HEALTH_OPTIONS,
   INITIAL_LINK_FORM,
   LINK_KINDS,
+  MEMORY_DESKTOP_ACTIVATION_EVENTS,
+  MEMORY_DESKTOP_ROUTES,
+  MEMORY_DESKTOP_ROUTE_IDS,
+  MEMORY_DESKTOP_UI_SLOTS,
+  MEMORY_PAGE_ROUTE_ID,
   MemoryCognitionPanel,
+  MemoryPage,
   MemorySettingsPanel,
   MemorySidebarSection,
   REVIEW_OUTCOMES,
   REVISION_OPTIONS,
+  W3_DEMO_MEMORY,
   buildMemoryGraphLinkPayload,
   buildMemorySettingsBadges,
   buildMemorySettingsKpis,
   buildMemorySpaceOptions,
   clampMemoryLinkWeight,
+  createMemoryDesktopManifest,
   deriveMemorySidebarModel,
   getNonAgentSpaces,
   isHostHttpClient,
   latestMemoryEventKey,
   pluginHealthTone,
   resolveMemoryClient,
+  trialDays,
 } from "./desktop/index.js";
+import { AboutYouScreen, FactScreen } from "./mobile/index.js";
 
 function makeSpaces(): SpaceView[] {
   return [
@@ -117,10 +128,28 @@ function makeSummary(overrides: Partial<MemorySummaryResponse> = {}): MemorySumm
 }
 
 describe("memory desktop view exports and helpers", () => {
-  it("exports all desktop view components and inspector option lists", () => {
+  it("exports all desktop view components, mobile screens, desktop manifest metadata, and inspector option lists", () => {
+    expect(typeof MemoryPage).toBe("function");
     expect(typeof MemorySettingsPanel).toBe("function");
     expect(typeof MemorySidebarSection).toBe("function");
     expect(typeof MemoryCognitionPanel).toBe("function");
+    expect(typeof AboutYouScreen).toBe("function");
+    expect(typeof FactScreen).toBe("function");
+    expect(typeof DEFAULT_MEMORY_PAGE_UI_KIT.WarmPage).toBe("function");
+    expect(typeof DEFAULT_MEMORY_PAGE_UI_KIT.WorkHeader).toBe("function");
+    expect(W3_DEMO_MEMORY.confirm).toHaveLength(2);
+    expect(W3_DEMO_MEMORY.always).toHaveLength(4);
+    expect(W3_DEMO_MEMORY.learned).toHaveLength(2);
+    expect(MEMORY_PAGE_ROUTE_ID).toBe("memory.page");
+    expect(MEMORY_DESKTOP_ROUTE_IDS.page).toBe("memory.page");
+    expect(MEMORY_DESKTOP_ROUTES[0]?.aliases).toEqual(["memory"]);
+    expect(MEMORY_DESKTOP_UI_SLOTS).toHaveLength(2);
+    expect(MEMORY_DESKTOP_ACTIVATION_EVENTS).toContain("onRoute:memory.page");
+    expect(createMemoryDesktopManifest().routes).toEqual(MEMORY_DESKTOP_ROUTES);
+    expect(trialDays({ at: "2026-11-10T00:00:00Z", ends: "2026-11-24T00:00:00Z" }, Date.parse("2026-11-15T12:00:00Z"))).toEqual({
+      day: 6,
+      total: 14,
+    });
     expect(LINK_KINDS.map((k) => k.value)).toEqual(["requires", "solves", "contrasts_with", "part_of", "extends"]);
     expect(REVIEW_OUTCOMES.map((o) => o.value)).toEqual(["boost", "easy", "good", "hard", "again", "ignore"]);
     expect(GROUNDING_OPTIONS[0]).toEqual({ value: "", label: "All statuses" });

@@ -3,6 +3,7 @@
 //! `GET /api/facts/forget`, `GET /api/memory/export`, `/api/plugins/memory/*`, hooks, and tools.
 
 pub mod cognition;
+pub mod correction_storage;
 pub mod dto;
 pub mod export;
 pub mod fact_service;
@@ -32,10 +33,14 @@ use opensecond_plugin_sdk::{
     AfterTurnHook, BeforeTurnContextHook, Capability, GroundingSource, HookKind, HookRegistrar,
     MigrationMeta, OnSignalEventHook, OnTaskEventHook, OpenSecondPlugin, PluginContext,
     PluginError, PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
-    PluginToolRegistrar, UiSlotDecl,
+    PluginStoreHandle, PluginToolRegistrar, UiSlotDecl,
 };
 
 use crate::cognition::{FactCognitionOutcome, FactGroundingInfo};
+pub use crate::correction_storage::{
+    LESSONS_SETTING_KEY, LearningChatReader, NoLearningChatReader, PluginCorrectionStorage,
+    TrialEnd,
+};
 pub use crate::fact_service::{FOLDER, FactError, FactService, FactWriteOutcome, write_whole};
 use crate::hooks::MemoryHooks;
 pub use crate::host::{
@@ -44,6 +49,7 @@ pub use crate::host::{
     RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
     RecallTranscriptOffset, SaidRecord,
 };
+pub use crate::learning::{LogCorrection, StoredLesson};
 pub use crate::learning_service::LearningService;
 pub use crate::profile_service::ProfileService;
 pub use crate::recall_service::{
@@ -91,6 +97,10 @@ const MEMORY_MIGRATIONS: &[MigrationMeta] = &[
         version: 3,
         name: Cow::Borrowed("memory_mnemonic"),
     },
+    MigrationMeta {
+        version: 4,
+        name: Cow::Borrowed("memory_corrections"),
+    },
 ];
 
 const MEMORY_UI_SLOTS: &[UiSlotDecl] = &[
@@ -136,6 +146,7 @@ pub const MEMORY_MANIFEST: PluginManifest = PluginManifest {
 const MIGRATION_0001: &str = include_str!("../migrations/0001_memory_tables.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_memory_cognition.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_memory_mnemonic.sql");
+const MIGRATION_0004: &str = include_str!("../migrations/0004_memory_corrections.sql");
 
 /// Bound runtime memory services served by [`MemoryPlugin`] routes, MCP tools, and kernel callers.
 #[derive(Clone, Debug)]
@@ -219,6 +230,12 @@ impl MemoryPlugin {
     #[must_use]
     pub fn is_initialized(&self) -> bool {
         self.service.is_initialized()
+    }
+
+    /// Returns the plugin-scoped [`PluginStoreHandle`] captured during [`OpenSecondPlugin::init`].
+    #[must_use]
+    pub fn plugin_store(&self) -> Option<PluginStoreHandle> {
+        self.service.plugin_store()
     }
 
     /// Updates the in-memory `before_turn_context` fact cache after a fact mutation.
@@ -309,6 +326,7 @@ impl OpenSecondPlugin for MemoryPlugin {
             PluginMigration::named(1, "memory_tables", MIGRATION_0001),
             PluginMigration::named(2, "memory_cognition", MIGRATION_0002),
             PluginMigration::named(3, "memory_mnemonic", MIGRATION_0003),
+            PluginMigration::named(4, "memory_corrections", MIGRATION_0004),
         ]
     }
 
@@ -375,7 +393,7 @@ mod tests {
         assert!(manifest.has_hook(HookKind::OnTaskEvent));
         assert!(manifest.has_hook(HookKind::OnSignalEvent));
         assert_eq!(manifest.ui_slots.len(), 2);
-        assert_eq!(plugin.migrations().len(), 3);
+        assert_eq!(plugin.migrations().len(), 4);
         assert_eq!(plugin.route_prefix(), Some("/api/plugins/memory"));
     }
 
@@ -383,6 +401,7 @@ mod tests {
     async fn uninitialized_health_is_degraded_and_hot_cache_sync_works() {
         let plugin = MemoryPlugin::new();
         assert_eq!(plugin.health().await.status, PluginHealthStatus::Degraded);
+        assert!(plugin.plugin_store().is_none());
 
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_second(1_796_000_000).unwrap(),
