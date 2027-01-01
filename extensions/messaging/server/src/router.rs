@@ -1303,22 +1303,11 @@ mod tests {
     }
 
     fn room(id: i64, name: &str, project: Option<i64>, archived: bool) -> Room {
-        Room {
-            id: RoomId::new(id),
-            name: name.to_owned(),
-            created_at: Timestamp::UNIX_EPOCH,
-            seen_at: None,
-            seen_through: None,
-            project: project.map(ProjectId::new),
-            parent: (id != 1).then_some(RoomId::MAIN),
-            task: None,
-            anchor: None,
-            archived_at: archived.then_some(Timestamp::UNIX_EPOCH),
-            group_brief: None,
-            group_brief_version: 0,
-            group_brief_updated_by: None,
-            lead_agent_id: None,
-        }
+        let mut room = Room::new(RoomId::new(id), name, Timestamp::UNIX_EPOCH);
+        room.project = project.map(ProjectId::new);
+        room.parent = (id != 1).then_some(RoomId::MAIN);
+        room.archived_at = archived.then_some(Timestamp::UNIX_EPOCH);
+        room
     }
 
     fn scope(room_id: i64, space_id: i64) -> ScopeMeta {
