@@ -21,12 +21,15 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  PERCEIVE_DESKTOP_ACTIVATION_EVENTS,
+  PERCEIVE_DESKTOP_UI_SLOTS,
   PERCEIVE_PLUGIN_ID,
   PERCEIVE_VIEW_ACTIONS,
   buildPerceiveReloadRequest,
   buildPerceiveSettingsView,
   createPerceiveClient,
   createPerceiveDeclarativeViewProvider,
+  createPerceiveDesktopManifest,
   createPerceiveExtension,
   createPerceiveManifest,
   createPerceiveSummaryStore,
@@ -176,6 +179,14 @@ describe("manifest", () => {
     expect(createPerceiveManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createPerceiveManifest().defaultEnabled).toBe(true);
     expect(createPerceiveManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
+
+    const desktopManifest = createPerceiveDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.defaultEnabled).toBe(true);
+    expect(desktopManifest.uiSlots).toEqual(PERCEIVE_DESKTOP_UI_SLOTS);
+    expect(desktopManifest.activationEvents).toEqual(PERCEIVE_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 

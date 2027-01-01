@@ -9,11 +9,14 @@ import {
 import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
+  JISR_DESKTOP_ACTIVATION_EVENTS,
+  JISR_DESKTOP_UI_SLOTS,
   JISR_PLUGIN_ID,
   JISR_VIEW_ACTIONS,
   buildJisrSettingsView,
   createJisrClient,
   createJisrDeclarativeViewProvider,
+  createJisrDesktopManifest,
   createJisrExtension,
   createJisrManifest,
   createJisrStatusStore,
@@ -132,6 +135,14 @@ describe("manifest", () => {
     expect(createJisrManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createJisrManifest().defaultEnabled).toBe(true);
     expect(createJisrManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
+
+    const desktopManifest = createJisrDesktopManifest();
+    expect(() => validateClientManifest(desktopManifest)).not.toThrow();
+    expect(desktopManifest.platforms).toEqual(["desktop"]);
+    expect(desktopManifest.serverManaged).toBe(true);
+    expect(desktopManifest.defaultEnabled).toBe(true);
+    expect(desktopManifest.uiSlots).toEqual(JISR_DESKTOP_UI_SLOTS);
+    expect(desktopManifest.activationEvents).toEqual(JISR_DESKTOP_ACTIVATION_EVENTS);
   });
 });
 

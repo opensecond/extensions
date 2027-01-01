@@ -1,16 +1,20 @@
-//! Pure receipt decoders and offline replay math for Perceive, Focus, Compact, and Wake.
+//! Pure receipt decoders and offline replay math for Perceive, Focus, Beliefs, Compact, and Wake.
 //!
 //! Mirrors the sibling plugins' stored JSON shapes without importing sibling plugin crates.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use opensecond_focus::{FocusSnapshot, RouterConfig};
 use opensecond_perceive::{
     CascadeAction, CascadeConfig, ConformalThresholds, GateRejectionReason, PerceptionDecision,
     PerceptionSnapshot,
 };
+use opensecond_revision::{ClaimStatus, InMemoryRevisionStore, RevisionStore as _, ScopeId};
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::host::BeliefStateStats;
 
 // ── Perceive ────────────────────────────────────────────────────────────────
 
@@ -623,6 +627,61 @@ pub fn disagrees(verdict: &str, outcome: Option<&str>) -> Option<bool> {
     Some(would_wake(verdict) != acted)
 }
 
+// ── Beliefs ─────────────────────────────────────────────────────────────────
+
+/// Revision scope used by the Beliefs plugin (`opensecond-plugin-beliefs`).
+const BELIEFS_SCOPE: &str = "hut";
+
+#[derive(Debug, Deserialize)]
+struct WatchedAskView {
+    open: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct BeliefsSnapshotView {
+    revision: InMemoryRevisionStore,
+    asks: BTreeMap<i64, WatchedAskView>,
+    entities: BTreeMap<String, String>,
+}
+
+/// Decodes aggregate counts from a stored `plugin_beliefs_state.state_json` snapshot.
+///
+/// Mirrors `opensecond-plugin-beliefs`'s persisted JSON snapshot shape without depending on the
+/// sibling plugin crate. Returns `None` when the JSON is unreadable or incompatible.
+#[must_use]
+pub fn beliefs_state_stats_of(state_json: &str) -> Option<BeliefStateStats> {
+    let snapshot: BeliefsSnapshotView = serde_json::from_str(state_json).ok()?;
+    let claims = snapshot
+        .revision
+        .list_claims(&ScopeId::new(BELIEFS_SCOPE))
+        .ok()?;
+    let to_u64 = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+    let mut active_claims = 0_usize;
+    let mut held_claims = 0_usize;
+    let mut superseded_claims = 0_usize;
+    let mut retracted_claims = 0_usize;
+    let mut contested_claims = 0_usize;
+    for claim in &claims {
+        match claim.status {
+            ClaimStatus::Active => active_claims += 1,
+            ClaimStatus::Held => held_claims += 1,
+            ClaimStatus::Superseded => superseded_claims += 1,
+            ClaimStatus::Retracted => retracted_claims += 1,
+            ClaimStatus::Contested | ClaimStatus::Expired => contested_claims += 1,
+        }
+    }
+    Some(BeliefStateStats {
+        linked_entities: to_u64(snapshot.entities.len()),
+        open_asks: to_u64(snapshot.asks.values().filter(|ask| ask.open).count()),
+        settled_asks: to_u64(snapshot.asks.values().filter(|ask| !ask.open).count()),
+        active_claims: to_u64(active_claims),
+        held_claims: to_u64(held_claims),
+        superseded_claims: to_u64(superseded_claims),
+        retracted_claims: to_u64(retracted_claims),
+        contested_claims: to_u64(contested_claims),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use opensecond_perceive::{TokenMarginSignal, decide_cascade};
@@ -719,5 +778,64 @@ mod tests {
         assert!(compact_receipt_of("{").is_none());
         assert!(wake_receipt_of("{").is_none());
         assert!(decision_math("{}").is_none());
+    }
+
+    #[test]
+    fn beliefs_state_stats_decodes_snapshot_and_rejects_junk() {
+        use opensecond_revision::{Authority, Claim, SlotKey, Timestamp as RevTimestamp};
+
+        let mut store = InMemoryRevisionStore::new();
+        let scope = ScopeId::new(BELIEFS_SCOPE);
+        let ts = RevTimestamp::from_unix_secs(1_700_000_000);
+        let statuses = [
+            ("c-active", ClaimStatus::Active),
+            ("c-held", ClaimStatus::Held),
+            ("c-superseded", ClaimStatus::Superseded),
+            ("c-retracted", ClaimStatus::Retracted),
+            ("c-contested", ClaimStatus::Contested),
+            ("c-expired", ClaimStatus::Expired),
+        ];
+        for (id, status) in statuses {
+            let mut claim = Claim::new(
+                id,
+                SlotKey::functional(scope.clone(), "task/1", id),
+                "v",
+                ts,
+                ts,
+                Authority::Observed,
+            );
+            claim.status = status;
+            store.upsert_claim(claim).unwrap();
+        }
+        let snapshot_json = json!({
+            "ground": {},
+            "revision": store,
+            "asks": {
+                "1": { "dependent": "ask:1:100", "asked_at": 100, "label": "Open", "refs": [], "open": true },
+                "2": { "dependent": "ask:2:100", "asked_at": 100, "label": "Done", "refs": [], "open": false }
+            },
+            "entities": {
+                "task:1": "task/e1",
+                "pr:#2": "pr/e2"
+            },
+            "seq": 5
+        })
+        .to_string();
+
+        assert_eq!(
+            beliefs_state_stats_of(&snapshot_json),
+            Some(BeliefStateStats {
+                linked_entities: 2,
+                open_asks: 1,
+                settled_asks: 1,
+                active_claims: 1,
+                held_claims: 1,
+                superseded_claims: 1,
+                retracted_claims: 1,
+                contested_claims: 2,
+            })
+        );
+        assert_eq!(beliefs_state_stats_of("{\"b\":1}"), None);
+        assert_eq!(beliefs_state_stats_of("nope"), None);
     }
 }

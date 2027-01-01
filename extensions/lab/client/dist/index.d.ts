@@ -1,0 +1,6 @@
+export { LAB_DESKTOP_ACTIVATION_EVENTS, LAB_DESKTOP_ROUTES, LAB_DESKTOP_ROUTE_IDS, LAB_PAGE_ROUTE_ID, LAB_PLUGIN_ID, createLabDesktopManifest, createLabManifest, type LabDesktopRouteId, } from "./manifest.js";
+export { promptOf, type LabBadgeTone, type LabBaseline, type LabBeliefsScore, type LabChatMsgLike, type LabCompactScore, type LabDecisionCounts, type LabFact, type LabFlip, type LabFocusScore, type LabLabel, type LabLabelRequest, type LabLabelScore, type LabLabels, type LabNumber, type LabPerceiveScore, type LabReceipt, type LabReplay, type LabReplayRequest, type LabScoreboard, type LabSource, type LabStage, type LabThresholds, type LabTrace, type LabTraceQuery, type LabVerdict, type LabWakeScore, } from "./model.js";
+export { LAB_API_PATHS, createLabClient, type LabApiClient } from "./api.js";
+export { PIPELINE, STAGE_LABEL, VERDICT_LABEL, count, decisionLabel, decisionTone, fixed, formatAt, formatNumber, isUnit, numberLabel, pct, verdictChoices, type VerdictChoice, } from "./format.js";
+export { previewReplay, previewScoreboard, previewTrace } from "./preview.js";
+export { createLabExtension, type LabExtensionAdapters, type LabExtensionRouteLoaders, type LabExtensionSlotRegistration, } from "./plugin.js";

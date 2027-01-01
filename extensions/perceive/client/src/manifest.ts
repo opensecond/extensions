@@ -1,7 +1,15 @@
-import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import type { ClientActivationEvent, ClientCapability, ClientPluginManifest, ClientUiSlotDecl } from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Perceive client extension. */
 export const PERCEIVE_PLUGIN_ID = "perceive";
+
+/** Canonical Desktop UI slot declarations for the Perceive extension. */
+export const PERCEIVE_DESKTOP_UI_SLOTS: readonly ClientUiSlotDecl[] = [
+  { slot: "settings_panel", slotId: "perceive-settings", title: "Perceive", priority: 50 },
+];
+
+/** Canonical lazy activation events for the Perceive Desktop extension. */
+export const PERCEIVE_DESKTOP_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
 
 const DEFAULT_PERCEIVE_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
 
@@ -32,4 +40,16 @@ export function createPerceiveManifest(overrides?: Partial<ClientPluginManifest>
     defaultEnabled: overrides?.defaultEnabled ?? BASE_PERCEIVE_MANIFEST.defaultEnabled,
     activationEvents: [...(overrides?.activationEvents ?? DEFAULT_PERCEIVE_ACTIVATION_EVENTS)],
   };
+}
+
+/** Creates the canonical Desktop manifest for `@opensecond/ext-perceive`. */
+export function createPerceiveDesktopManifest(overrides?: Partial<ClientPluginManifest>): ClientPluginManifest {
+  return createPerceiveManifest({
+    platforms: ["desktop"],
+    serverManaged: true,
+    defaultEnabled: true,
+    uiSlots: PERCEIVE_DESKTOP_UI_SLOTS,
+    activationEvents: PERCEIVE_DESKTOP_ACTIVATION_EVENTS,
+    ...overrides,
+  });
 }

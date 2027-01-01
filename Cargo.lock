@@ -2361,6 +2361,8 @@ dependencies = [
  "opensecond-focus",
  "opensecond-perceive",
  "opensecond-plugin-sdk",
+ "opensecond-revision",
+ "sea-orm",
  "serde",
  "serde_json",
  "thiserror",

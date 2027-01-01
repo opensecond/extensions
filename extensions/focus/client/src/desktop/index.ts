@@ -1,4 +1,5 @@
 export { FocusSettingsPanel, type FocusSettingsPanelProps } from "./FocusSettingsPanel.js";
+export { FOCUS_DESKTOP_ACTIVATION_EVENTS, FOCUS_DESKTOP_UI_SLOTS, createFocusDesktopManifest } from "../manifest.js";
 export { FocusTaskBadge, deriveFocusTaskBadge, type FocusTaskBadgeModel, type FocusTaskBadgeProps } from "./FocusTaskBadge.js";
 export {
   FocusCommandPalette,
