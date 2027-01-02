@@ -11,9 +11,12 @@ use opensecond_core::{Clock, RoomId};
 
 use crate::host::{LearningStorage, MemoryStorageError};
 use crate::learning::{
-    LogCorrection, apply_lesson_drop, apply_lesson_upsert, build_new_correction, decode_lessons,
-    detect_correction_candidate, format_chat_log_page, format_rules_text, select_open_trials,
+    LogCorrection, PlaybookMetadata, apply_lesson_drop, apply_lesson_upsert,
+    apply_playbook_feedback, apply_playbook_upsert, build_new_correction, decode_lessons,
+    detect_correction_candidate, format_chat_log_page, format_rules_text, match_stored_playbooks,
+    select_open_trials,
 };
+use opensecond_memory::types::{PlaybookMatch, PlaybookOutcome};
 
 /// Keeps what the assistant learns over a [`LearningStorage`] backend.
 #[derive(Clone, Debug)]
@@ -167,6 +170,63 @@ impl LearningService {
             self.storage.set_stored_lessons(stored).await?;
         }
         Ok(())
+    }
+
+    /// Saves or updates a structured procedural playbook using the canonical `opensecond-memory`
+    /// playbook schema.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryStorageError`].
+    pub async fn set_playbook(
+        &self,
+        id: Option<i64>,
+        text: &str,
+        meta: PlaybookMetadata,
+    ) -> Result<i64, MemoryStorageError> {
+        let now = self.clock.now();
+        let mut stored = self.storage.get_stored_lessons().await?;
+        let assigned = apply_playbook_upsert(&mut stored, id, text, meta, now);
+        self.storage.set_stored_lessons(stored).await?;
+        Ok(assigned)
+    }
+
+    /// Records a verified execution outcome (`success`/`failure`) for playbook `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryStorageError`].
+    pub async fn record_playbook_feedback(
+        &self,
+        id: i64,
+        outcome: PlaybookOutcome,
+    ) -> Result<bool, MemoryStorageError> {
+        let now = self.clock.now();
+        let mut stored = self.storage.get_stored_lessons().await?;
+        let updated = apply_playbook_feedback(&mut stored, id, outcome, now);
+        if updated {
+            self.storage.set_stored_lessons(stored).await?;
+        }
+        Ok(updated)
+    }
+
+    /// Matches active standing playbooks against `query` and `env_tags` via
+    /// `opensecond-memory::procedural`.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryStorageError`].
+    pub async fn match_playbooks(
+        &self,
+        space: &str,
+        query: &str,
+        env_tags: &[String],
+        limit: usize,
+    ) -> Result<Vec<PlaybookMatch>, MemoryStorageError> {
+        let stored = self.storage.get_stored_lessons().await?;
+        Ok(match_stored_playbooks(
+            space, query, env_tags, &stored, limit,
+        ))
     }
 
     /// The rules on trial now, oldest first.
