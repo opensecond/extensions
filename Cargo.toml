@@ -22,6 +22,7 @@ members = [
     "extensions/onboarding/server",
     "extensions/ops/server",
     "extensions/perceive/server",
+    "extensions/proactive/server",
     "extensions/routines/server",
     "extensions/screen/server",
     "extensions/tasks/server",
@@ -51,6 +52,7 @@ opensecond-ground = { git = "https://github.com/opensecond/cognition", rev = "f8
 opensecond-mnemonic = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-memory = { git = "https://github.com/opensecond/memory", rev = "cfdc7a3a6fb1838b51df100c8047190b44976955", default-features = false }
 opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
+opensecond-proactive = { git = "https://github.com/opensecond/proactive", rev = "b19807d2a487c5786394aa4cccb1411837b322a2", default-features = false }
 opensecond-revision = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-route = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-wake = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
