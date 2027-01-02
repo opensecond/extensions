@@ -1,0 +1,36 @@
+[package]
+name = "opensecond-plugin-jobq"
+description = "Built-in distributed batch job queue microkernel plugin: lookahead finish-first planner, historical p90 & machine pace estimator, fair lanes, job chains, and /api/plugins/jobq/* routes + MCP tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json", "query", "tokio"] }
+base64 = { workspace = true }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std"] }
+opensecond-api = { workspace = true, features = ["openapi"] }
+opensecond-core = { workspace = true }
+opensecond-plugin-sdk = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+
+[dev-dependencies]
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

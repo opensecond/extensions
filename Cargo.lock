@@ -1731,7 +1731,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 [[package]]
 name = "opensecond-api"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
+source = "git+https://github.com/opensecond/opensecond?rev=8ee98e9f600aa2164f9e5290591320fd7b4caf4b#8ee98e9f600aa2164f9e5290591320fd7b4caf4b"
 dependencies = [
  "garde",
  "opensecond-identity",
@@ -1962,7 +1962,7 @@ dependencies = [
 [[package]]
 name = "opensecond-core"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
+source = "git+https://github.com/opensecond/opensecond?rev=8ee98e9f600aa2164f9e5290591320fd7b4caf4b#8ee98e9f600aa2164f9e5290591320fd7b4caf4b"
 dependencies = [
  "base64 0.23.1",
  "data-encoding",
@@ -2019,7 +2019,7 @@ dependencies = [
 [[package]]
 name = "opensecond-fleet"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
+source = "git+https://github.com/opensecond/runtime?rev=094441ce4a14285190e7de66c9a4036af25621a4#094441ce4a14285190e7de66c9a4036af25621a4"
 dependencies = [
  "data-encoding",
  "serde",
@@ -2058,7 +2058,7 @@ dependencies = [
 [[package]]
 name = "opensecond-identity"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
+source = "git+https://github.com/opensecond/opensecond?rev=8ee98e9f600aa2164f9e5290591320fd7b4caf4b#8ee98e9f600aa2164f9e5290591320fd7b4caf4b"
 dependencies = [
  "opensecond-runtime-identity 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
 ]
@@ -2806,6 +2806,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-jobq"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-lab"
 version = "0.1.0"
 dependencies = [
@@ -3052,7 +3075,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
+source = "git+https://github.com/opensecond/opensecond?rev=8ee98e9f600aa2164f9e5290591320fd7b4caf4b#8ee98e9f600aa2164f9e5290591320fd7b4caf4b"
 dependencies = [
  "futures-util",
  "garde",
