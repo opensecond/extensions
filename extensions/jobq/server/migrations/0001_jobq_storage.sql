@@ -36,10 +36,10 @@ CREATE TABLE IF NOT EXISTS plugin_jobq_jobs (
     created_by TEXT NOT NULL DEFAULT 'owner'
 );
 
-CREATE INDEX IF NOT EXISTS idx_plugin_jobq_jobs_state_created
+CREATE INDEX IF NOT EXISTS plugin_jobq_jobs_state_created_idx
     ON plugin_jobq_jobs (state, created_at_ms);
 
-CREATE INDEX IF NOT EXISTS idx_plugin_jobq_jobs_replace_key
+CREATE INDEX IF NOT EXISTS plugin_jobq_jobs_replace_key_idx
     ON plugin_jobq_jobs (replace_key, state);
 
 CREATE TABLE IF NOT EXISTS plugin_jobq_attempts (
@@ -75,10 +75,10 @@ CREATE TABLE IF NOT EXISTS plugin_jobq_attempts (
     startup_ms INTEGER
 );
 
-CREATE INDEX IF NOT EXISTS idx_plugin_jobq_attempts_job
+CREATE INDEX IF NOT EXISTS plugin_jobq_attempts_job_idx
     ON plugin_jobq_attempts (job_id, attempt_no);
 
-CREATE INDEX IF NOT EXISTS idx_plugin_jobq_attempts_family
+CREATE INDEX IF NOT EXISTS plugin_jobq_attempts_family_idx
     ON plugin_jobq_attempts (exact_family, machine, state, ended_at_ms);
 
 CREATE TABLE IF NOT EXISTS plugin_jobq_steps (
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS plugin_jobq_steps (
     repeat_count INTEGER NOT NULL DEFAULT 1
 );
 
-CREATE INDEX IF NOT EXISTS idx_plugin_jobq_steps_key
+CREATE INDEX IF NOT EXISTS plugin_jobq_steps_key_idx
     ON plugin_jobq_steps (step_key, attempt_id);
 
 CREATE TABLE IF NOT EXISTS plugin_jobq_machine_config (
