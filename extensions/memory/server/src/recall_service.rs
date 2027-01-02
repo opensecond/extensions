@@ -1214,6 +1214,7 @@ impl RecallService {
         };
 
         let mut lists = Vec::new();
+        let mut fts_ids: HashSet<i64> = HashSet::new();
         let words = query_words(query);
         if !words.is_empty() {
             let found = self
@@ -1224,14 +1225,15 @@ impl RecallService {
                 .into_iter()
                 .filter(|doc| effective.keeps(doc))
                 .collect();
-            lists.push(
-                self.in_room(kept, &effective)
-                    .await?
-                    .iter()
-                    .take(list_cap)
-                    .map(|doc| doc.id)
-                    .collect(),
-            );
+            let word_ids: Vec<i64> = self
+                .in_room(kept, &effective)
+                .await?
+                .iter()
+                .take(list_cap)
+                .map(|doc| doc.id)
+                .collect();
+            fts_ids.extend(word_ids.iter().copied());
+            lists.push(word_ids);
         }
 
         let asked = vec![embed_query(query)];
@@ -1251,6 +1253,7 @@ impl RecallService {
         let meaning = query_vector
             .as_ref()
             .is_some_and(|query| vectors.is_empty() || query.len() == vectors.dimension());
+        let mut top_semantic: Vec<Doc> = Vec::new();
         if let Some(query_vector) = query_vector.filter(|_| meaning) {
             let scored = Arc::clone(&vectors);
             let scope_clone = scope.clone();
@@ -1259,6 +1262,8 @@ impl RecallService {
             })
             .await
             .unwrap_or_default();
+            let near_cos: HashMap<i64, f32> = near.iter().copied().collect();
+            let mut top_semantic_refs: HashSet<String> = HashSet::new();
             let mut ids = Vec::new();
             for chunk in near.chunks(NEAR_CANDIDATES) {
                 if ids.len() >= list_cap {
@@ -1274,6 +1279,24 @@ impl RecallService {
                 for doc in self.in_room(kept, &effective).await? {
                     if ids.len() >= list_cap {
                         break;
+                    }
+                    let vec_rank = ids.len();
+                    let cos = near_cos.get(&doc.id).copied().unwrap_or_default();
+                    // Preserve top-3 pure-semantic vector hits (high embedding cosine >= 0.44
+                    // with zero FTS5 keyword overlap) against cross-encoder OOV / dialect blind
+                    // spots, without scanning deeper ranks or re-inserting same-language lexical
+                    // distractors already rejected by the cross-encoder.
+                    if vec_rank < 3
+                        && top_semantic.len() < 2
+                        && !fts_ids.contains(&doc.id)
+                        && cos >= 0.44
+                    {
+                        let base_ref =
+                            opensecond_core::memory::recall::base_reference(&doc.reference)
+                                .to_owned();
+                        if top_semantic_refs.insert(base_ref) {
+                            top_semantic.push(doc.clone());
+                        }
                     }
                     ids.push(doc.id);
                 }
@@ -1312,14 +1335,10 @@ impl RecallService {
             }
             stage1.truncate(64);
             if stage1.len() > 1 {
-                let (rescored, _abstained) = self
+                let (rescored, abstained) = self
                     .apply_reranker(rr.as_ref(), query, stage1, RERANK_SEARCH_TIMEOUT)
                     .await;
-                rescored
-                    .into_iter()
-                    .take(limit)
-                    .map(|(doc, _)| doc)
-                    .collect()
+                select_reranked_hits(rescored, top_semantic, abstained, limit)
             } else {
                 stage1.into_iter().take(limit).map(|(doc, _)| doc).collect()
             }
@@ -1838,6 +1857,64 @@ async fn line_end(
     Ok(None)
 }
 
+/// Deduplicates Stage-2 reranked documents by [`opensecond_core::memory::recall::base_reference`]
+/// so chunked long messages cannot occupy multiple top-`limit` slots, and preserves high-confidence
+/// pure-semantic hits in the tail slots when the cross-encoder did not abstain.
+fn select_reranked_hits(
+    rescored: Vec<(Doc, f64)>,
+    top_semantic: Vec<Doc>,
+    abstained: bool,
+    limit: usize,
+) -> Vec<Doc> {
+    let mut distinct_reranked: Vec<Doc> = Vec::with_capacity(rescored.len());
+    let mut seen_refs: HashSet<String> = HashSet::new();
+    for (doc, _) in rescored {
+        let base_ref = opensecond_core::memory::recall::base_reference(&doc.reference).to_owned();
+        if seen_refs.insert(base_ref) {
+            distinct_reranked.push(doc);
+        }
+    }
+    if !abstained && limit >= 6 && !top_semantic.is_empty() {
+        let primary_cap = limit.saturating_sub(top_semantic.len());
+        let mut selected: Vec<Doc> = Vec::with_capacity(limit);
+        let mut selected_refs: HashSet<String> = HashSet::new();
+        let mut overflow: Vec<Doc> = Vec::new();
+        for doc in distinct_reranked {
+            let base_ref =
+                opensecond_core::memory::recall::base_reference(&doc.reference).to_owned();
+            if selected.len() < primary_cap {
+                selected_refs.insert(base_ref);
+                selected.push(doc);
+            } else {
+                overflow.push(doc);
+            }
+        }
+        for sem_doc in top_semantic {
+            if selected.len() >= limit {
+                break;
+            }
+            let base_ref =
+                opensecond_core::memory::recall::base_reference(&sem_doc.reference).to_owned();
+            if selected_refs.insert(base_ref) {
+                selected.push(sem_doc);
+            }
+        }
+        for doc in overflow {
+            if selected.len() >= limit {
+                break;
+            }
+            let base_ref =
+                opensecond_core::memory::recall::base_reference(&doc.reference).to_owned();
+            if selected_refs.insert(base_ref) {
+                selected.push(doc);
+            }
+        }
+        selected
+    } else {
+        distinct_reranked.into_iter().take(limit).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1919,5 +1996,48 @@ mod tests {
         assert!(abstained2);
 
         srv.abort();
+    }
+
+    fn test_doc(id: i64, reference: &str) -> Doc {
+        Doc {
+            id,
+            source: source::CHAT.to_owned(),
+            reference: reference.to_owned(),
+            at: None,
+            title: format!("Doc {id}"),
+            place: format!("place {id}"),
+            text: format!("body {id}"),
+        }
+    }
+
+    #[test]
+    fn select_reranked_hits_dedupes_chunks_and_preserves_semantic_tail() {
+        let rescored = vec![
+            (test_doc(1, "chat:10#0"), 0.9),
+            (test_doc(2, "chat:10#1"), 0.85),
+            (test_doc(3, "chat:20"), 0.8),
+            (test_doc(4, "chat:30"), 0.75),
+            (test_doc(5, "chat:40"), 0.7),
+            (test_doc(6, "chat:50"), 0.65),
+            (test_doc(7, "chat:60"), 0.6),
+            (test_doc(8, "chat:70"), 0.55),
+        ];
+        let semantic = vec![test_doc(99, "voice:v-36")];
+        let selected = select_reranked_hits(rescored.clone(), semantic.clone(), false, 6);
+        let refs: Vec<&str> = selected.iter().map(|d| d.reference.as_str()).collect();
+        assert_eq!(refs.len(), 6);
+        assert!(
+            !refs.contains(&"chat:10#1"),
+            "duplicate chunk must be collapsed"
+        );
+        assert_eq!(refs[5], "voice:v-36");
+
+        // When abstained, pure-semantic reserve is skipped.
+        let abstained_sel = select_reranked_hits(rescored, semantic, true, 6);
+        assert!(
+            abstained_sel
+                .iter()
+                .all(|d| d.reference.as_str() != "voice:v-36")
+        );
     }
 }
