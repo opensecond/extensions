@@ -6,7 +6,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const EXTENSIONS_ROOT = path.join(REPO_ROOT, "extensions");
 
 const IMPORT_RE =
-  /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+  /(?:^|[\r\n;])[ \t]*(?:import|export)\s+(?:type\s+)?(?:(?:\*\s*(?:as\s+\w+\s+)?|\{[^}]*\}|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+\w+))?)\s+from\s+)?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
 const DOM_GLOBAL_RE =
   /(?<![.\w$])(?:window|document|HTMLElement|HTMLCanvasElement|CanvasRenderingContext2D|ImageData|OffscreenCanvas|DOMParser|localStorage|sessionStorage|navigator)\b/g;
 

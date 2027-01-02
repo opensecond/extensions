@@ -1723,7 +1723,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 [[package]]
 name = "opensecond-api"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=f7ac6d30259b57c85ff8d75564a3158abe095bb1#f7ac6d30259b57c85ff8d75564a3158abe095bb1"
+source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
 dependencies = [
  "garde",
  "opensecond-identity",
@@ -1942,7 +1942,7 @@ dependencies = [
 [[package]]
 name = "opensecond-core"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=f7ac6d30259b57c85ff8d75564a3158abe095bb1#f7ac6d30259b57c85ff8d75564a3158abe095bb1"
+source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
 dependencies = [
  "base64 0.23.1",
  "data-encoding",
@@ -2017,7 +2017,7 @@ dependencies = [
 [[package]]
 name = "opensecond-identity"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=f7ac6d30259b57c85ff8d75564a3158abe095bb1#f7ac6d30259b57c85ff8d75564a3158abe095bb1"
+source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
 dependencies = [
  "opensecond-runtime-identity",
 ]
@@ -2061,6 +2061,29 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "opensecond-plugin-agents"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "http-body-util",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]
@@ -2596,7 +2619,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/opensecond?rev=f7ac6d30259b57c85ff8d75564a3158abe095bb1#f7ac6d30259b57c85ff8d75564a3158abe095bb1"
+source = "git+https://github.com/opensecond/opensecond?rev=582095bbb98e581b7108540e8d714b685530846e#582095bbb98e581b7108540e8d714b685530846e"
 dependencies = [
  "futures-util",
  "garde",

@@ -1,0 +1,299 @@
+export const NBSP = "\u00A0";
+export const FSI = "\u2068";
+export const PDI = "\u2069";
+export const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+const SIMPLE_HANDLE_NAME_RE = /^[\p{L}\p{N}_\- ]+$/u;
+const STRONG_LETTER_RE = /[A-Za-z\u00C0-\u024F\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+function escapeRegExp(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function wordPattern(name) {
+    return name
+        .trim()
+        .split(/[\s\u00A0-]+/)
+        .filter(Boolean)
+        .map(escapeRegExp)
+        .join("[ \\u00A0-]+");
+}
+/** Converts spaces in a display name into dashes for the server wire format. */
+export function handleOf(name) {
+    return name.trim().replace(/\s+/g, "-");
+}
+/** Wire token sent to the server: `@Product-Designer` for safe names, spaced `@Dr. Ada` otherwise, `@main` for default assistant. */
+export function wireMentionToken(entry) {
+    if (entry.id === "main" && entry.name === "Your assistant")
+        return "@main";
+    const clean = entry.name.trim().replace(/^@/, "");
+    return SIMPLE_HANDLE_NAME_RE.test(clean) ? `@${handleOf(clean)}` : `@${clean}`;
+}
+/** Removes bidi isolate marks and converts non-breaking spaces back to plain spaces. */
+export function stripMentionMarks(text) {
+    return text.replace(/[\u2068\u2069]/g, "").replace(/\u00A0/g, " ");
+}
+/** Normalizes `@Name`, `@Name-With-Dashes`, and bidi-isolated NBSP names to one lowercase lookup key. */
+export function normalizeMentionKey(raw) {
+    return stripMentionMarks(raw)
+        .trim()
+        .replace(/^@/, "")
+        .replace(/[ \u00A0-]+/g, " ")
+        .toLowerCase();
+}
+/** Replaces inline and fenced backtick code spans with equal-length backtick runs so indices stay aligned. */
+export function maskCodeSpans(text) {
+    if (!text.includes("`"))
+        return text;
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+        if (text[i] === "`") {
+            let ticks = 1;
+            while (i + ticks < text.length && text[i + ticks] === "`")
+                ticks += 1;
+            const fence = "`".repeat(ticks);
+            let close = -1;
+            let search = i + ticks;
+            while (search < text.length) {
+                const idx = text.indexOf(fence, search);
+                if (idx === -1)
+                    break;
+                const beforeOk = idx === 0 || text[idx - 1] !== "`";
+                const afterOk = idx + ticks >= text.length || text[idx + ticks] !== "`";
+                if (beforeOk && afterOk) {
+                    close = idx + ticks;
+                    break;
+                }
+                search = idx + 1;
+            }
+            const end = close === -1 ? text.length : close;
+            out += "`".repeat(end - i);
+            i = end;
+        }
+        else {
+            out += text[i] ?? "";
+            i += 1;
+        }
+    }
+    return out;
+}
+/** Finds all known mention spans in `text`, longest name first, ignoring code spans. */
+export function findMentionSpans(text, entries) {
+    if (!text || entries.length === 0)
+        return [];
+    const byKey = new Map();
+    const patternEntries = [];
+    const seenPattern = new Set();
+    const addPattern = (rawValue) => {
+        const clean = rawValue.trim().replace(/^@/, "");
+        const pattern = wordPattern(clean);
+        if (pattern && !seenPattern.has(pattern.toLowerCase())) {
+            seenPattern.add(pattern.toLowerCase());
+            patternEntries.push({ raw: clean, pattern });
+        }
+    };
+    const sorted = [...entries].sort((a, b) => b.name.length - a.name.length);
+    for (const entry of sorted) {
+        const key = normalizeMentionKey(entry.name);
+        if (key) {
+            if (!byKey.has(key))
+                byKey.set(key, entry);
+            addPattern(entry.name);
+        }
+        if (entry.handle) {
+            const handleKey = normalizeMentionKey(entry.handle);
+            if (handleKey && !byKey.has(handleKey))
+                byKey.set(handleKey, entry);
+            addPattern(entry.handle);
+        }
+        if (entry.id && !entry.id.includes("@")) {
+            const idKey = normalizeMentionKey(entry.id);
+            if (idKey && !byKey.has(idKey))
+                byKey.set(idKey, entry);
+            addPattern(entry.id);
+        }
+    }
+    patternEntries.sort((a, b) => b.raw.length - a.raw.length);
+    const patterns = patternEntries.map((item) => item.pattern);
+    if (patterns.length === 0)
+        return [];
+    const masked = maskCodeSpans(text);
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}_.])(\\u2068?@(${patterns.join("|")})\\u2069?)(?![\\p{L}\\p{N}_-])`, "giu");
+    const out = [];
+    let match;
+    while ((match = re.exec(masked)) !== null) {
+        const lead = match[1] ?? "";
+        const token = match[2] ?? "";
+        const inner = match[3] ?? "";
+        const start = match.index + lead.length;
+        const raw = text.slice(start, start + token.length);
+        const entry = byKey.get(normalizeMentionKey(inner));
+        if (entry) {
+            out.push({ start, end: start + raw.length, raw, entry });
+        }
+        re.lastIndex = start + raw.length;
+    }
+    return out;
+}
+/** Exact characters stored in the draft for a tag (NBSP when kept together, FSI/PDI inside RTL text). */
+export function formatMentionToken(name, options = {}) {
+    const keepTogether = options.keepTogether ?? true;
+    const rtl = options.rtl ?? false;
+    const clean = name.trim().replace(/^@/, "");
+    const body = `@${keepTogether ? clean.replace(/\s+/g, NBSP) : clean}`;
+    return rtl ? `${FSI}${body}${PDI}` : body;
+}
+/** Returns true when `text` contains any right-to-left script character. */
+export function isRtlText(text) {
+    return RTL_RE.test(text);
+}
+/** Extracts the active `@query` immediately before `caret`, ignoring emails and code spans. */
+export function extractActiveMentionQuery(text, caret = text.length, candidates) {
+    const end = Math.max(0, Math.min(text.length, caret));
+    const head = text.slice(0, end);
+    const maskedHead = maskCodeSpans(head);
+    const at = maskedHead.lastIndexOf("@");
+    if (at < 0)
+        return null;
+    if (at > 0 && /[\p{L}\p{N}_.]/u.test(head[at - 1] ?? ""))
+        return null;
+    const query = stripMentionMarks(head.slice(at + 1));
+    if (query.length > 40 || /[\n@]|^\s|\s{2}/.test(query))
+        return null;
+    if (/\s/.test(query)) {
+        if (!candidates || candidates.length === 0)
+            return null;
+        const lower = query.toLowerCase();
+        const stillMatches = candidates.some((candidate) => (typeof candidate === "string" ? candidate : candidate.name).toLowerCase().startsWith(lower));
+        if (!stillMatches)
+            return null;
+    }
+    return { start: at, end, query };
+}
+/** Filters mention candidates against `query`, preserving input order with an optional result cap. */
+export function filterMentionCandidates(candidates, query, limit) {
+    const normalized = stripMentionMarks(query).trim().toLowerCase();
+    let matched;
+    if (!normalized) {
+        matched = [...candidates];
+    }
+    else if (/\s/.test(normalized)) {
+        matched = candidates.filter((candidate) => candidate.name.toLowerCase().startsWith(normalized));
+    }
+    else {
+        matched = candidates.filter((candidate) => {
+            const handle = candidate.handle ?? handleOf(candidate.name);
+            return (candidate.name.toLowerCase().includes(normalized) ||
+                handle.toLowerCase().includes(normalized) ||
+                candidate.id.toLowerCase().includes(normalized));
+        });
+    }
+    return limit !== undefined && limit >= 0 ? matched.slice(0, limit) : matched;
+}
+/** Keeps every known mention tag in its canonical NBSP / FSI-PDI form, strips orphaned marks, and shifts `caret`. */
+export function tidyMentionText(text, entries, caret = text.length, keepTogether = (name) => name.length < 25) {
+    const spans = findMentionSpans(text, entries);
+    const rtl = RTL_RE.test(text);
+    let out = "";
+    let cursor = 0;
+    let delta = 0;
+    const appendPlain = (end) => {
+        if (end <= cursor)
+            return;
+        const rawSlice = text.slice(cursor, end);
+        const cleaned = stripMentionMarks(rawSlice);
+        out += cleaned;
+        if (cleaned.length !== rawSlice.length) {
+            if (caret >= end) {
+                delta += cleaned.length - rawSlice.length;
+            }
+            else if (caret > cursor) {
+                const prefixLen = caret - cursor;
+                delta += stripMentionMarks(rawSlice.slice(0, prefixLen)).length - prefixLen;
+            }
+        }
+    };
+    for (const span of spans) {
+        appendPlain(span.start);
+        const replacement = formatMentionToken(span.entry.name, {
+            keepTogether: keepTogether(span.entry.name),
+            rtl,
+        });
+        out += replacement;
+        if (caret >= span.end)
+            delta += replacement.length - (span.end - span.start);
+        else if (caret > span.start)
+            delta += replacement.length - (caret - span.start);
+        cursor = span.end;
+    }
+    appendPlain(text.length);
+    return { text: out, caret: Math.max(0, Math.min(out.length, caret + delta)) };
+}
+/** Direction from the first strong letter after removing mention tags. */
+export function mentionDirection(text, spans) {
+    let bare = text;
+    for (let i = spans.length - 1; i >= 0; i -= 1) {
+        const span = spans[i];
+        bare = bare.slice(0, span.start) + bare.slice(span.end);
+    }
+    const match = STRONG_LETTER_RE.exec(bare);
+    return match && RTL_RE.test(match[0]) ? "rtl" : "ltr";
+}
+/** Finds a mention hit immediately before `caret` (or separated by one space) for single Backspace removal. */
+export function hitMentionBackward(text, caret, spans) {
+    return spans.find((g) => g.end === caret || (g.end === caret - 1 && text[caret - 1] === " ")) ?? null;
+}
+/** Finds a mention starting right at `caret` for single Forward Delete removal. */
+export function hitMentionForward(caret, spans) {
+    return spans.find((g) => g.start === caret) ?? null;
+}
+/** Removes `[start, end)` and collapses an adjacent double/leading space cleanly. */
+export function cutMentionRange(text, start, end) {
+    let cutEnd = end;
+    if ((start === 0 || text[start - 1] === " ") && text[cutEnd] === " ")
+        cutEnd += 1;
+    return { text: `${text.slice(0, start)}${text.slice(cutEnd)}`, caret: start };
+}
+/** Snaps caret/selection edges out of any mention interior. */
+export function snapSelectionOutsideMentions(start, end, prev, spans, direction = "none") {
+    let a = start;
+    let b = end;
+    const moveEdge = (x, p, g) => {
+        if (p == null)
+            return x - g.start < g.end - x ? g.start : g.end;
+        if (p <= g.start)
+            return g.end;
+        if (p >= g.end)
+            return g.start;
+        return x - g.start < g.end - x ? g.start : g.end;
+    };
+    for (const g of spans) {
+        if (a === b) {
+            if (a > g.start && a < g.end)
+                a = b = moveEdge(a, prev?.[0], g);
+        }
+        else {
+            if (a > g.start && a < g.end)
+                a = direction === "backward" && prev && prev[0] <= g.start ? g.end : g.start;
+            if (b > g.start && b < g.end)
+                b = direction === "backward" && prev && prev[1] >= g.end ? g.start : g.end;
+        }
+    }
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    return { start: lo, end: hi, snapped: lo !== start || hi !== end };
+}
+/** Plain text sent to `/api/talk`: dashed handles for safe names, strips NBSP/FSI/PDI, maps unnamed default assistant to `@main`. */
+export function prepareMentionTextForSend(text, entries) {
+    if (!entries || entries.length === 0)
+        return stripMentionMarks(text).trim();
+    const spans = findMentionSpans(text, entries);
+    if (spans.length === 0)
+        return stripMentionMarks(text).trim();
+    let out = "";
+    let cursor = 0;
+    for (const span of spans) {
+        out += text.slice(cursor, span.start) + wireMentionToken(span.entry);
+        cursor = span.end;
+    }
+    out += text.slice(cursor);
+    return stripMentionMarks(out).trim();
+}

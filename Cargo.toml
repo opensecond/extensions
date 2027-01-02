@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "extensions/agents/server",
     "extensions/beliefs/server",
     "extensions/briefings/server",
     "extensions/browser/server",
@@ -40,9 +41,9 @@ authors = ["Calico"]
 publish = false
 
 [workspace.dependencies]
-opensecond-api = { git = "https://github.com/opensecond/opensecond", rev = "f7ac6d30259b57c85ff8d75564a3158abe095bb1", default-features = false }
-opensecond-core = { git = "https://github.com/opensecond/opensecond", rev = "f7ac6d30259b57c85ff8d75564a3158abe095bb1", default-features = false }
-opensecond-plugin-sdk = { git = "https://github.com/opensecond/opensecond", rev = "f7ac6d30259b57c85ff8d75564a3158abe095bb1", default-features = false }
+opensecond-api = { git = "https://github.com/opensecond/opensecond", rev = "582095bbb98e581b7108540e8d714b685530846e", default-features = false }
+opensecond-core = { git = "https://github.com/opensecond/opensecond", rev = "582095bbb98e581b7108540e8d714b685530846e", default-features = false }
+opensecond-plugin-sdk = { git = "https://github.com/opensecond/opensecond", rev = "582095bbb98e581b7108540e8d714b685530846e", default-features = false }
 
 opensecond-compact = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-focus = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
