@@ -93,7 +93,8 @@ impl OnboardingPlugin {
     }
 
     /// Binds an [`EnabledPluginCheck`] used to filter extension-owned steps from the First Steps
-    /// checklist (`first_task` and `goals` require `"tasks"`; `memory` requires `"memory"`).
+    /// checklist (`first_task` and `goals` require `"tasks"`; `meet_agents` requires `"agents"`;
+    /// `memory` requires `"memory"`).
     ///
     /// Safe to call before or after [`OpenSecondPlugin::init`]. Defaults to [`AllPluginsEnabled`].
     pub fn bind_enabled_plugins(&self, checker: Arc<dyn EnabledPluginCheck>) {
@@ -975,5 +976,113 @@ mod tests {
             .await;
         assert_eq!(active.stage, OnboardingStage::Active);
         assert!(!active.completed);
+    }
+
+    #[tokio::test]
+    async fn minimal_core_without_tasks_and_agents_omits_steps_refuses_meet_agents_and_completes() {
+        let harness = Harness::new(WorkspaceReadinessSnapshot::default()).await;
+        harness
+            .plugin
+            .bind_enabled_plugins(Arc::new(DisabledPlugins {
+                disabled: vec!["tasks", "agents"],
+            }));
+
+        // Checklist omits `first_task`, `goals`, and `meet_agents`; 6 steps remain (5 required).
+        let (status, state): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(state.total_count, 6);
+        assert_eq!(state.required_total_count, 5);
+        assert_eq!(
+            state.steps.iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![
+                OnboardingStepId::ConnectAi,
+                OnboardingStepId::ConnectApps,
+                OnboardingStepId::Memory,
+                OnboardingStepId::HostingDevices,
+                OnboardingStepId::PhoneApp,
+                OnboardingStepId::Spaces,
+            ]
+        );
+
+        // Seeded `first_steps` card also omits `first_task`, `goals`, and `meet_agents`.
+        let (_, seeded): (_, OnboardingSeedResponse) = harness
+            .call_json(Method::POST, paths::ONBOARDING_SEED, None)
+            .await;
+        assert!(seeded.seeded);
+        let Some(MessageBlock::FirstSteps(card)) = seeded.message.as_ref().unwrap().blocks.first()
+        else {
+            panic!("expected FirstSteps block");
+        };
+        assert_eq!(card.total_count, 6);
+        assert_eq!(card.required_total_count, 5);
+        assert_eq!(card.steps.len(), 6);
+        assert!(!card.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::MeetAgents
+        )));
+
+        // Opening, acting on, or showing a card for `meet_agents` is refused cleanly.
+        let (open_status, _): (StatusCode, Value) = harness
+            .call_json(
+                Method::POST,
+                &paths::onboarding_step_open("meet_agents"),
+                None,
+            )
+            .await;
+        assert_eq!(open_status, StatusCode::BAD_REQUEST);
+        for action in ["ack", "skip"] {
+            let (action_status, _): (StatusCode, Value) = harness
+                .call_json(
+                    Method::POST,
+                    &paths::onboarding_step("meet_agents"),
+                    Some(serde_json::json!({ "action": action })),
+                )
+                .await;
+            assert_eq!(action_status, StatusCode::BAD_REQUEST);
+        }
+        let mut reg = PluginToolRegistrar::new(&ONBOARDING_MANIFEST);
+        harness.plugin.register_tools(&mut reg).unwrap();
+        let tool = &reg.into_tools()[0].tool;
+        let tool_ctx = PluginToolContext {
+            room: RoomId::MAIN,
+            worker: None,
+            session: None,
+            runner: false,
+            hut: None,
+            inbound_space: None,
+            actor_agent_id: None,
+        };
+        assert!(matches!(
+            tool.call(&tool_ctx, serde_json::json!({ "step_id": "meet_agents" }))
+                .await,
+            Err(PluginError::ToolInvalid(_))
+        ));
+
+        // Completing the 5 required steps completes onboarding; adding `spaces` reaches 6/6 (100%).
+        {
+            let mut snap = harness.readiness.snap.lock().unwrap();
+            snap.ai.ready = true;
+            snap.non_ai_connections_count = 1;
+            snap.user_facts_count = 1;
+            snap.hosting.current_mode = HostingMode::SelfHosted;
+            snap.mobile_paired = true;
+        }
+        let (_, required_done): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!(required_done.stage, OnboardingStage::Active);
+        assert_eq!(required_done.required_done_count, 5);
+        assert_eq!(required_done.required_total_count, 5);
+        assert!(required_done.completed && required_done.completed_at.is_some());
+
+        harness.readiness.snap.lock().unwrap().spaces_count = 2;
+        let (_, all_done): (_, OnboardingStateResponse) = harness
+            .call_json(Method::GET, paths::ONBOARDING, None)
+            .await;
+        assert_eq!((all_done.done_count, all_done.total_count), (6, 6));
+        assert_eq!(all_done.next_step_id, None);
+        assert!(all_done.completed);
     }
 }

@@ -33,10 +33,10 @@ impl EnabledPluginCheck for AllPluginsEnabled {
 pub(crate) const fn required_plugin(id: OnboardingStepId) -> Option<&'static str> {
     match id {
         OnboardingStepId::FirstTask | OnboardingStepId::Goals => Some("tasks"),
+        OnboardingStepId::MeetAgents => Some("agents"),
         OnboardingStepId::Memory => Some("memory"),
         OnboardingStepId::ConnectAi
         | OnboardingStepId::ConnectApps
-        | OnboardingStepId::MeetAgents
         | OnboardingStepId::HostingDevices
         | OnboardingStepId::PhoneApp
         | OnboardingStepId::Spaces => None,
