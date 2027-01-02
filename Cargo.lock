@@ -1789,6 +1789,16 @@ dependencies = [
 [[package]]
 name = "opensecond-connector-core"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=571fe0fc00798e786478ffb423c03ec88952566b#571fe0fc00798e786478ffb423c03ec88952566b"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-connector-core"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
 dependencies = [
  "serde",
@@ -1804,7 +1814,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1820,7 +1830,7 @@ source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed7
 dependencies = [
  "base64 0.22.1",
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1835,7 +1845,7 @@ version = "0.1.0"
 source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
 dependencies = [
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1850,7 +1860,7 @@ source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed7
 dependencies = [
  "base64 0.22.1",
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "opensecond-connector-oauth",
  "reqwest",
  "serde",
@@ -1868,7 +1878,7 @@ dependencies = [
  "base64 0.22.1",
  "httpdate",
  "mail-parser",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
@@ -1883,7 +1893,7 @@ name = "opensecond-connector-mcp"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
 dependencies = [
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1899,7 +1909,7 @@ source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed7
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "rand 0.9.5",
  "reqwest",
  "serde",
@@ -1919,7 +1929,7 @@ dependencies = [
  "base64 0.22.1",
  "hex",
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1934,7 +1944,7 @@ name = "opensecond-connector-runtime"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
 dependencies = [
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "serde",
  "serde_json",
  "thiserror",
@@ -1949,7 +1959,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "httpdate",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "reqwest",
  "serde",
  "serde_json",
@@ -1995,6 +2005,18 @@ dependencies = [
 [[package]]
 name = "opensecond-durable"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=094441ce4a14285190e7de66c9a4036af25621a4#094441ce4a14285190e7de66c9a4036af25621a4"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-durable"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
 dependencies = [
  "data-encoding",
@@ -2025,6 +2047,15 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-focus"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
  "thiserror",
 ]
 
@@ -2224,7 +2255,7 @@ name = "opensecond-memory-plugin-connector-bridge"
 version = "0.2.3"
 source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
 dependencies = [
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "opensecond-memory-sdk",
  "serde",
  "serde_json",
@@ -2489,6 +2520,16 @@ dependencies = [
 [[package]]
 name = "opensecond-perceive"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-perceive"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
@@ -2636,7 +2677,7 @@ dependencies = [
  "garde",
  "jiff",
  "opensecond-api",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "opensecond-connector-github",
  "opensecond-connector-gmail",
  "opensecond-connector-google-calendar",
@@ -2665,7 +2706,7 @@ dependencies = [
  "garde",
  "jiff",
  "opensecond-api",
- "opensecond-connector-core",
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08)",
  "opensecond-connector-github",
  "opensecond-connector-runtime",
  "opensecond-core",
@@ -2742,7 +2783,7 @@ dependencies = [
  "opensecond-api",
  "opensecond-core",
  "opensecond-durable 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
- "opensecond-focus",
+ "opensecond-focus 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-plugin-sdk",
  "reqwest",
  "rustls",
@@ -2814,8 +2855,8 @@ dependencies = [
  "jiff",
  "opensecond-api",
  "opensecond-core",
- "opensecond-focus",
- "opensecond-perceive",
+ "opensecond-focus 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
+ "opensecond-perceive 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-plugin-sdk",
  "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "sea-orm",
@@ -2964,7 +3005,7 @@ dependencies = [
  "jiff",
  "opensecond-api",
  "opensecond-core",
- "opensecond-perceive",
+ "opensecond-perceive 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-plugin-sdk",
  "reqwest",
  "rustls",
@@ -2979,6 +3020,24 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "webpki-roots",
+]
+
+[[package]]
+name = "opensecond-plugin-proactive"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "opensecond-api",
+ "opensecond-plugin-sdk",
+ "opensecond-proactive",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]
@@ -3142,13 +3201,191 @@ dependencies = [
  "opensecond-api",
  "opensecond-core",
  "opensecond-plugin-sdk",
- "opensecond-wake",
+ "opensecond-wake 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "utoipa",
  "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-proactive"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-harness-cli",
+ "opensecond-proactive-harness-notifier",
+ "opensecond-proactive-harness-opensecond",
+ "opensecond-proactive-harness-t3code",
+ "opensecond-proactive-kernel",
+ "opensecond-proactive-mcp",
+ "opensecond-proactive-plugin-briefings",
+ "opensecond-proactive-plugin-dark",
+ "opensecond-proactive-plugin-focus",
+ "opensecond-proactive-plugin-perceive",
+ "opensecond-proactive-plugin-routines",
+ "opensecond-proactive-plugin-sensors-connectors",
+ "opensecond-proactive-plugin-sensors-memory",
+ "opensecond-proactive-plugin-wake",
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-proactive-harness-cli"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-harness-notifier"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-harness-opensecond"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-harness-t3code"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-kernel"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "opensecond-route 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-mcp"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-kernel",
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-briefings"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-dark"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-focus"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-focus 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-perceive"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-perceive 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-routines"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-durable 0.1.0 (git+https://github.com/opensecond/runtime?rev=094441ce4a14285190e7de66c9a4036af25621a4)",
+ "opensecond-proactive-sdk",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-sensors-connectors"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-connector-core 0.1.0 (git+https://github.com/opensecond/connectors?rev=571fe0fc00798e786478ffb423c03ec88952566b)",
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-sensors-memory"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-proactive-plugin-wake"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "opensecond-proactive-sdk",
+ "opensecond-wake 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "serde",
+]
+
+[[package]]
+name = "opensecond-proactive-sdk"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/proactive?rev=b19807d2a487c5786394aa4cccb1411837b322a2#b19807d2a487c5786394aa4cccb1411837b322a2"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
 ]
 
 [[package]]
@@ -3340,6 +3577,15 @@ dependencies = [
  "thiserror",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "opensecond-wake"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

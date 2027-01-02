@@ -1,0 +1,30 @@
+[package]
+name = "opensecond-plugin-proactive"
+description = "Thin OpenSecond microkernel plugin embedding opensecond-proactive (default-features = false, zero rusqlite conflict) for wake, focus, perceive, routines, briefings, and dark/quiet policy."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json", "query"] }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-plugin-sdk = { workspace = true }
+opensecond-proactive = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
