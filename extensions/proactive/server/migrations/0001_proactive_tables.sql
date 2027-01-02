@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS plugin_proactive_kv (
     PRIMARY KEY (kind, item_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_plugin_proactive_kv_kind
+CREATE INDEX IF NOT EXISTS plugin_proactive_kv_kind_idx
     ON plugin_proactive_kv(kind, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS plugin_proactive_legacy_archive (
@@ -23,5 +23,5 @@ CREATE TABLE IF NOT EXISTS plugin_proactive_legacy_archive (
     PRIMARY KEY (source_table, row_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_plugin_proactive_legacy_table
+CREATE INDEX IF NOT EXISTS plugin_proactive_legacy_table_idx
     ON plugin_proactive_legacy_archive(source_table);
