@@ -907,11 +907,20 @@ impl JobqService {
             &eligible_ref,
         );
 
+        let mut planner_attempts = running_attempts;
+        let seen_attempt_jobs: BTreeSet<String> =
+            planner_attempts.iter().map(|a| a.job_id.clone()).collect();
+        for (job_id, att) in &latest_attempts {
+            if !seen_attempt_jobs.contains(job_id) {
+                planner_attempts.push(att.clone());
+            }
+        }
+
         let snap = QueueSnapshot {
             fleet,
             configs,
             paused_lanes,
-            running_attempts,
+            running_attempts: planner_attempts,
             jobs,
             available_secrets,
             estimator,
@@ -1019,7 +1028,11 @@ impl JobqService {
         let mut lane_running: BTreeMap<String, usize> = BTreeMap::new();
         let mut lane_waiting: BTreeMap<String, usize> = BTreeMap::new();
 
-        for att in &snap.running_attempts {
+        for att in snap
+            .running_attempts
+            .iter()
+            .filter(|a| a.state == JobState::Running)
+        {
             let Some(job) = snap.jobs.get(&att.job_id) else {
                 continue;
             };
